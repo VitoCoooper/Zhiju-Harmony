@@ -211,8 +211,8 @@ struct AboutPage {
               Divider()
                 .color(this.isDarkMode ? '#26303B' : '#EFF2F6')
                 .margin({ left: HwSpace.lg, right: HwSpace.lg })
-              this.linkRow('项目地址（GitHub）', 'VitoCoooper/MiHome-Client',
-                'https://github.com/VitoCoooper/MiHome-Client')
+              this.linkRow('项目地址（GitHub）', 'VitoCoooper/Zhiju-Harmony',
+                'https://github.com/VitoCoooper/Zhiju-Harmony')
             }
             .width('100%')
             .borderRadius(HwRadius.card)

@@ -1,6 +1,6 @@
 # 智居（MiHome Harmony）
 
-面向 HarmonyOS NEXT / HarmonyOS 6 的开源第三方米家智能家居控制客户端，由 [VitoCoooper](https://github.com/VitoCoooper) 维护并持续演进（基于上游项目 [SKL-666666/MiHome-Client](https://github.com/SKL-666666/MiHome-Client) 与原始基础 [MrCashmere/miha_hm](https://github.com/MrCashmere/miha_hm) 深度重构）。
+面向 HarmonyOS 5 / 6 / 7（API 12 ~ API 26）的开源第三方米家智能家居控制客户端，由 [VitoCoooper](https://github.com/VitoCoooper) 维护并持续演进（基于上游项目 [SKL-666666/MiHome-Client](https://github.com/SKL-666666/MiHome-Client) 与原始基础 [MrCashmere/miha_hm](https://github.com/MrCashmere/miha_hm) 深度重构）。
 
 使用米家账号扫码登录，即可在鸿蒙手机上管理家庭、房间与设备，控制米家生态里的智能硬件。界面支持浅色和深色模式，设备功能会按型号显示。
 
@@ -67,11 +67,11 @@
 
 ### 方式一：下载现成安装包（推荐）
 
-1. 前往 [Releases](https://github.com/VitoCoooper/MiHome-Client/releases) 下载最新签名版 `.hap` 安装包
+1. 前往 [Releases](https://github.com/VitoCoooper/Zhiju-Harmony/releases) 下载 `zhiju-v1.3.0-unsigned.hap`（供自行签名安装）或最新版安装包
 2. 安装到手机，任选其一：
-   - **数据线 + 命令行**：开启手机开发者模式（设置 → 关于手机 → 连点版本号 7 次），打开 USB 调试后连接电脑，执行：
+   - **数据线 + 命令行**：开启手机开发者模式（设置 → 关于手机 → 连点版本号 7 次），打开 USB 调试后连接电脑，签名后执行：
      ```bash
-     hdc install -r entry-default-signed.hap
+     hdc install -r zhiju-v1.3.0-signed.hap
      ```
      `hdc` 位于 DevEco Studio 的 SDK 目录：`<DevEco Studio>/sdk/default/openharmony/toolchains/hdc.exe`
    - **DevEco Studio**：用 DevEco Studio 打开任意工程后，通过 `File > Open` 直接打开 hap 文件弹窗安装，或把 hap 拖入设备窗口
@@ -98,9 +98,9 @@
 
 ### v1.3.0
 
-- 品牌全面升级为 **智居（MiHome Harmony）**，全新设计应用图标与 44 枚统一双色玻璃风格 UI 图标
-- 深度适配 HarmonyOS 6 原生特性：`HdsTabs` 沉浸玻璃材质、`hdsEffect` 边缘点光源、智感握姿自适应单手布局（左手持握自动左移快捷按钮）
-- 新增桌面「智居家庭概览」与「智居快捷场景」双服务卡片，支持自定义展示设备/场景、桌面直接开关与复制 `mijia://` 快捷指令绑定小艺/NFC
+- 品牌与标识全面升级为 **智居（MiHome Harmony）**，全新独立包名 `com.vitocoooper.zhiju`，全新设计应用图标与 44 枚统一双色玻璃风格 UI 图标
+- 深度适配 **HarmonyOS 7（API 26）** 原生特性：全局启用 `ohos.arkui.UIMaterial.state` 与 `uiMaterial.ImmersiveMaterial` 原生沉浸光感材质（流动折射与指尖光感）、ShareKit **碰一碰分享** 与 **隔空传送**、主电源卡 **智感快捷手势**、智感握姿自适应单手布局（左手持握自动左移快捷按钮），同时兼容 HarmonyOS 5 / 6（API 12+）
+- 新增桌面「智居家庭概览」与「智居快捷场景」双服务卡片，支持自定义展示设备/场景、桌面直接开关与复制 `zhiju://`（兼容 `mijia://`）快捷指令绑定小艺/NFC
 - 设备详情页控件与状态可视化升级：2~4 项档位/模式采用分段胶囊控制器（带递增档位条与语义色点）、状态读数改为彩色状态胶囊与进度条、灯具页新增实时色温光球预览、鱼缸滤材新增寿命进度条与健康徽章
 - 性能与网络体验优化：首页状态批量并发拉取、局域网优先控制开关、只读请求智能重试与异步配置落盘
 
