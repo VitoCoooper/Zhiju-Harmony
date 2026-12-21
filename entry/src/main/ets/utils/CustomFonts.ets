@@ -22,6 +22,29 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
 
+export function hasCjkText(content: string): boolean {
+  for (let i = 0; i < content.length; i++) {
+    const code = content.charCodeAt(i);
+    if (code >= 0x4E00 && code <= 0x9FFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function resolveAppFontFamily(
+  content: string,
+  fontMode: string,
+  fontFamilyZh: string,
+  fontFamilyEn: string
+): string {
+  if (fontMode !== 'custom') {
+    return '';
+  }
+  const family = hasCjkText(content) ? fontFamilyZh : fontFamilyEn;
+  return family === 'system' || family.length === 0 ? '' : family;
+}
+
 export function loadCustomFonts(filesDir: string, customFonts: string[]): void {
   try {
     const dir = `${filesDir}/custom_fonts`;

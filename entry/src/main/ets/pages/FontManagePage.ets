@@ -19,7 +19,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
@@ -48,7 +47,7 @@ struct FontManagePage {
   @State showRenameSheet: boolean = false;
 
   private fontDir(): string {
-    const context = getContext(this) as common.UIAbilityContext;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     return `${context.filesDir}/custom_fonts`;
   }
 
@@ -241,7 +240,6 @@ struct FontManagePage {
         .fontColor(HwColor.textPrimary)
         .placeholderColor(HwColor.textSecondary)
         .backgroundColor(MijiaOverviewCard)
-        .border({ width: 1, color: '#24FFFFFF' })
         .borderRadius(HwRadius.control)
         .padding({ left: HwSpace.md, right: HwSpace.md })
         .clip(true)
@@ -265,7 +263,6 @@ struct FontManagePage {
           .fontSize(15)
           .fontColor(MijiaOverviewCardText)
           .backgroundColor(MijiaOverviewCard)
-          .border({ width: 1, color: '#24FFFFFF' })
           .onClick(() => {
             this.showRenameSheet = false;
           })
@@ -276,7 +273,6 @@ struct FontManagePage {
           .fontWeight(FontWeight.Medium)
           .fontColor(MijiaOverviewCardValue)
           .backgroundColor(MijiaOverviewCard)
-          .border({ width: 1, color: '#24FFFFFF' })
           .enabled(this.renameDraft.trim().length > 0)
           .opacity(this.renameDraft.trim().length > 0 ? 1 : 0.4)
           .onClick(() => {
@@ -323,7 +319,7 @@ struct FontManagePage {
                       .fontFamily(this.appFontFamily(this.aliasOf(fileName)))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(Color.White)
+                      .fontColor(HwColor.textPrimary)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(fileName)
@@ -341,7 +337,6 @@ struct FontManagePage {
                     .fontSize(13)
                     .fontColor(Color.White)
                     .backgroundColor(MijiaOverviewCard)
-                    .border({ width: 1, color: '#24FFFFFF' })
                     .onClick(() => {
                       this.startRename(index);
                     })
@@ -350,7 +345,6 @@ struct FontManagePage {
                     .fontSize(13)
                     .fontColor(HwColor.danger)
                     .backgroundColor(MijiaOverviewCard)
-                    .border({ width: 1, color: '#24FFFFFF' })
                     .onClick(() => {
                       this.confirmDelete(index);
                     })
@@ -359,7 +353,6 @@ struct FontManagePage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
               }, (fileName: string, index: number) => `${index}_${fileName}`)
             }
@@ -383,9 +376,8 @@ struct FontManagePage {
           symbol: $r('sys.symbol.chevron_left'),
           buttonSize: 40,
           iconSize: 20,
-          tint: '#FFFFFF',
           onAction: () => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('管理字体')
@@ -394,17 +386,13 @@ struct FontManagePage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
       }
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')
@@ -420,7 +408,7 @@ struct FontManagePage {
       }
     })
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

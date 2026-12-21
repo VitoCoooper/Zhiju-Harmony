@@ -19,7 +19,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { router } from '@kit.ArkUI';
+import { userMessage } from '../models/XiaomiErrors';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { XiaomiHome, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
@@ -36,21 +37,7 @@ struct FamilySelectPage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -79,7 +66,7 @@ struct FamilySelectPage {
     try {
       this.homes = await xiaomiDataService.getHomes();
     } catch (err) {
-      this.errorMessage = err instanceof Error ? err.message : '加载家庭失败';
+      this.errorMessage = userMessage(err as Error, '加载家庭失败');
     } finally {
       this.loading = false;
     }
@@ -91,7 +78,7 @@ struct FamilySelectPage {
     AppSettingsStore.setString('selectedHomeId', home.homeId);
     AppSettingsStore.setString('selectedHomeName', home.name);
     this.homeSelectionVersion = this.homeSelectionVersion + 1;
-    router.back();
+    this.getUIContext().getRouter().back();
   }
 
   selectAllHomes(): void {
@@ -100,7 +87,7 @@ struct FamilySelectPage {
     AppSettingsStore.setString('selectedHomeId', ALL_HOMES_ID);
     AppSettingsStore.setString('selectedHomeName', ALL_HOMES_NAME);
     this.homeSelectionVersion = this.homeSelectionVersion + 1;
-    router.back();
+    this.getUIContext().getRouter().back();
   }
 
   build() {
@@ -136,7 +123,7 @@ struct FamilySelectPage {
                   .fontWeight(this.appFontWeight())
                   .fontSize(17)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(Color.White)
+                  .fontColor(HwColor.textPrimary)
                 Text('显示账号下所有家庭的所有设备')
                   .fontFamily(this.appFontFamily('显示账号下所有家庭的所有设备'))
                   .fontWeight(this.appFontWeight())
@@ -173,7 +160,7 @@ struct FamilySelectPage {
                     .fontWeight(this.appFontWeight())
                     .fontSize(17)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text(`${home.roomList.length} 个房间`)
                     .fontFamily(this.appFontFamily(`${home.roomList.length} 个房间`))
                     .fontWeight(this.appFontWeight())
@@ -225,9 +212,8 @@ struct FamilySelectPage {
           symbol: $r('sys.symbol.chevron_left'),
           buttonSize: 40,
           iconSize: 20,
-          tint: '#FFFFFF',
           onAction: () => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('选择家庭')
@@ -236,24 +222,20 @@ struct FamilySelectPage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
       }
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDarkMode ? HwColor.backgroundDark : HwColor.background)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

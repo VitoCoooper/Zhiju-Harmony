@@ -41,7 +41,7 @@ export class XiaomiHomeRepository {
   async loadSnapshot(forceRefresh: boolean = false): Promise<XiaomiHomeSnapshot> {
     try {
       const homes = await this.dataSource.getHomes();
-      const devices = await this.dataSource.getDevices();
+      const devices = await this.dataSource.getDevicesForHomes(homes);
       const snapshot: XiaomiHomeSnapshot = {
         state: DataSourceState.ONLINE,
         uid: '',
@@ -49,7 +49,11 @@ export class XiaomiHomeRepository {
         devicesJson: JSON.stringify(stripDeviceTokens(devices)),
         updatedAt: Date.now()
       };
-      this.cache.set(CACHE_KEY, JSON.stringify(snapshot));
+      try {
+        this.cache.set(CACHE_KEY, JSON.stringify(snapshot));
+      } catch (err) {
+        Logger.warn('家庭缓存写入失败，继续显示在线数据');
+      }
       return snapshot;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

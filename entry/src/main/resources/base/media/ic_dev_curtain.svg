@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+  <defs>
+    <linearGradient id="ctbg" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF3C7"/><stop offset="100%" stop-color="#FDE68A"/>
+    </linearGradient>
+    <linearGradient id="ctfg" x1="10" y1="12" x2="30" y2="31" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/><stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="13" fill="url(#ctbg)"/>
+  <rect x="8.5" y="9.5" width="23" height="2.6" rx="1.3" fill="#B45309"/>
+  <path d="M10 12.1H17.5V29.5C14.5 29.5 11.5 27.5 10 24.5V12.1Z" fill="url(#ctfg)"/>
+  <path d="M30 12.1H22.5V29.5C25.5 29.5 28.5 27.5 30 24.5V12.1Z" fill="url(#ctfg)"/>
+</svg>

@@ -58,6 +58,7 @@ export interface XiaomiPropertySetParam {
 }
 
 export interface XiaomiPropertyResult {
+  code: Object | undefined;
   did: string;
   siid: number;
   piid: number;
@@ -419,6 +420,7 @@ export class XiaomiCloudClient {
         did: asString(raw['did']),
         siid: asNumber(raw['siid']),
         piid: asNumber(raw['piid']),
+        code: raw['code'],
         value: raw['value']
       });
     }

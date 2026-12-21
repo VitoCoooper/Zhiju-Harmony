@@ -15,6 +15,9 @@
 
 export interface HwColorPalette {
   primary: string;
+  solid: string;
+  accentText: string;
+  accentFill: string;
   background: string;
   backgroundDark: string;
   surface: string;
@@ -24,31 +27,40 @@ export interface HwColorPalette {
   online: string;
 }
 
+export const HwSurfaceLight: string = '#FFFFFF';
+export const HwSurfaceDark: string = '#1C232B';
+export const HwHomeCardLight: string = '#DEFFFFFF';
+export const HwHomeCardDark: string = '#CC1C2632';
+
 export const HwColor: HwColorPalette = {
-  primary: '#3379B7',         // 米家蓝
-  background: '#DCEAF8',      // 浅蓝主背景
-  backgroundDark: '#1A2D44',  // 深色背景（暗色模式）
-  surface: '#FFFFFF',         // 白卡
-  textPrimary: '#1A1A1A',     // 主文深
-  textSecondary: '#7A8089',   // 副文灰
-  danger: '#D94838',          // 警示红
-  online: '#1AAB6A'           // 绿开
+  primary: '#19A7E8',
+  solid: '#0675A6',
+  accentText: '#006797',
+  accentFill: '#E6F6FE',
+  background: '#F5F7FA',
+  backgroundDark: '#11161C',
+  surface: HwSurfaceLight,
+  textPrimary: '#181C24',
+  textSecondary: '#626E80',
+  danger: '#E5484D',
+  online: '#19A7E8'
 };
 
-/** 首页顶栏深蓝渐变（自上而下：深→亮） */
-export const MijiaHeaderGradient: string[] = ['#2F658C', '#3B7094', '#46789C'];
+/** 首页顶栏与天空渐变 */
+export const MijiaHeaderGradient: string[] = ['#4A8CC7', '#6BA9DB', '#93C4E8'];
+export const MijiaHeaderGradientDark: string[] = ['#0E1E30', '#13273D', '#111923'];
 
-/** 概览/设备卡（灰色卡，浅蓝背景） */
-export const MijiaOverviewCard: string = '#4E5A68';
-export const MijiaOverviewCardPressed: string = '#414D59';
-export const MijiaOverviewCardText: string = '#FFFFFF';
-export const MijiaOverviewCardValue: string = '#A9D4FF';
+/** 通用内容卡（随浅/深色主题切换：白卡 / 深灰卡） */
+export let MijiaOverviewCard: string = '#FFFFFF';
+export let MijiaOverviewCardPressed: string = '#EEF2F6';
+export let MijiaOverviewCardText: string = '#181C24';
+export let MijiaOverviewCardValue: string = '#19A7E8';
 
-/** 深色背景上的浅灰辅助文字 */
-export const MijiaDarkSubText: string = '#A9B4C4';
+/** 辅助副文颜色 */
+export let MijiaDarkSubText: string = '#626E80';
 
-/** 弹窗背景：浅蓝灰 */
-export let MijiaSheetBackground: string = '#E3EAF4';
+/** 弹窗背景：浅灰白 / 深蓝灰 */
+export let MijiaSheetBackground: string = '#F5F7FA';
 
 /**
  * 应用主题：把暗/浅色值写入 DesignTokens 的可变 token。
@@ -56,12 +68,20 @@ export let MijiaSheetBackground: string = '#E3EAF4';
  * 重建时读取到的是这里写入的最新值。
  */
 export function applyAppTheme(isDark: boolean): void {
-  HwColor.background = isDark ? '#1A2D44' : '#DCEAF8';
-  HwColor.surface = isDark ? '#22334F' : '#FFFFFF';
-  HwColor.textPrimary = isDark ? '#EDF1F7' : '#1A1A1A';
-  HwColor.textSecondary = isDark ? '#9BA8BC' : '#7A8089';
-  MijiaSheetBackground = isDark ? '#2A3B58' : '#E3EAF4';
-  HwGlassCardColor.surface = isDark ? '#26364F' : '#E8F0F8';
+  HwColor.accentText = isDark ? '#8CDAFF' : '#006797';
+  HwColor.accentFill = isDark ? '#1A3B4F' : '#E6F6FE';
+  HwColor.primary = isDark ? '#34B6F2' : '#19A7E8';
+  HwColor.background = isDark ? HwColor.backgroundDark : '#F5F7FA';
+  HwColor.surface = isDark ? HwSurfaceDark : HwSurfaceLight;
+  HwColor.textPrimary = isDark ? '#EEF3F8' : '#181C24';
+  HwColor.textSecondary = isDark ? '#A5B1C1' : '#626E80';
+  MijiaOverviewCard = isDark ? HwSurfaceDark : HwSurfaceLight;
+  MijiaOverviewCardPressed = isDark ? '#252E38' : '#EEF2F6';
+  MijiaOverviewCardText = isDark ? '#EEF3F8' : '#181C24';
+  MijiaOverviewCardValue = isDark ? '#34B6F2' : '#19A7E8';
+  MijiaDarkSubText = isDark ? '#A5B1C1' : '#626E80';
+  MijiaSheetBackground = isDark ? '#1A222B' : '#F5F7FA';
+  HwGlassCardColor.surface = isDark ? '#212B36' : '#EBF2F8';
 }
 
 /** 兼容旧引用（深色主题已回退，保留符号避免遗留编译失败） */
@@ -93,11 +113,11 @@ export interface HwRadiusScale {
 }
 
 export const HwRadius: HwRadiusScale = {
-  card: 14,
-  control: 12,
+  card: 18,
+  control: 14,
   pill: 999,
-  small: 8,
-  large: 18
+  small: 10,
+  large: 22
 };
 
 export interface HwSpaceScale {

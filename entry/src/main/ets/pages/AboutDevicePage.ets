@@ -20,6 +20,7 @@
  */
 
 import { HdsNavDestination } from '@kit.UIDesignKit';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText } from '../utils/DesignTokens';
 import { AppBackground } from '../components/AppBackground';
@@ -47,21 +48,7 @@ export struct AboutDevicePage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -92,7 +79,7 @@ export struct AboutDevicePage {
         .fontFamily(this.appFontFamily(label))
         .fontWeight(this.appFontWeight())
         .fontSize(15)
-        .fontColor(Color.White)
+        .fontColor(HwColor.textPrimary)
         .layoutWeight(1)
       Text(value.length > 0 ? value : '--')
         .fontFamily(this.appFontFamily(value.length > 0 ? value : '--'))
@@ -156,7 +143,6 @@ export struct AboutDevicePage {
             .width('100%')
             .borderRadius(HwRadius.card)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
             .clip(true)
             .margin({ left: HwSpace.lg, right: HwSpace.lg })
 
@@ -173,7 +159,6 @@ export struct AboutDevicePage {
         Row() {
           IconCircleButton({
             symbol: $r('sys.symbol.chevron_left'),
-            tint: '#FFFFFF',
             onAction: () => {
               this.pageInfos.pop();
             }
@@ -184,17 +169,13 @@ export struct AboutDevicePage {
             .margin({ left: HwSpace.md })
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
-            .fontColor(Color.White)
+            .fontColor(HwColor.textPrimary)
           Blank()
         }
         .width('100%')
         .height(56 + this.statusBarHeight)
         .padding({ left: 16, right: 16, top: this.statusBarHeight })
-        .linearGradient({
-          angle: 90,
-          colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-        })
-        .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+        .backgroundColor(HwColor.background)
       }
       .width('100%')
       .height('100%')

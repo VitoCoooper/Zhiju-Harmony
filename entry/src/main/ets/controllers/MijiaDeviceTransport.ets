@@ -48,7 +48,8 @@ export class MijiaDeviceTransport implements SelectableDeviceTransport {
     if (results.length === 0) {
       return undefined;
     }
-    return (results[0] as Record<string, Object>)['value'];
+    const result = results[0] as Record<string, Object>;
+    return Number(result['code'] ?? 0) === 0 ? result['value'] : undefined;
   }
 
   async getProperties(did: string, params: DevicePropertyParam[]): Promise<DevicePropertyResult[]> {

@@ -20,6 +20,7 @@
  */
 
 import { common } from '@kit.AbilityKit';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
 import {
   HdsNavigation,
@@ -29,19 +30,25 @@ import {
   HdsTabsController,
   hdsMaterial
 } from '@kit.UIDesignKit';
-import { XiaomiDevice, XiaomiHome, XiaomiScene, InfoExcludeOption, LocalScene, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
+import { isLightDevice, XiaomiDevice, XiaomiHome, XiaomiScene, InfoExcludeOption, LocalScene, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { LocalSceneStore } from '../storage/LocalSceneStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
+import { deviceIconService } from '../services/DeviceIconService';
+import { WidgetSyncService } from '../services/WidgetSyncService';
 import { Logger } from '../utils/Logger';
 import { DataSourceState } from '../models/CacheState';
-import { XiaomiAuthError } from '../models/XiaomiErrors';
+import { userMessage, XiaomiAuthError } from '../models/XiaomiErrors';
 import { MijiaMessageItem } from '../cloud/MijiaApiClient';
 import {
   HwColor,
   HwRadius,
   HwSpace,
   MijiaHeaderGradient,
+  HwSurfaceLight,
+  HwSurfaceDark,
+  HwHomeCardLight,
+  HwHomeCardDark,
   MijiaOverviewCard,
   MijiaOverviewCardPressed,
   MijiaOverviewCardText,
@@ -49,11 +56,28 @@ import {
   MijiaSheetBackground
 } from '../utils/DesignTokens';
 import { isCelsiusUnit, celsiusToFahrenheit } from '../utils/TemperatureDisplay';
-import { translateMiotUnit } from '../components/CapabilityRenderer';
+import { findPrimaryPower, switchState, translateMiotUnit } from '../components/CapabilityRenderer';
 import { IconCircleButton } from '../components/IconCircleButton';
+import { HomeDeviceCard } from '../components/HomeDeviceCard';
+import { HomeLocalSceneCard, HomeCloudSceneCard } from '../components/HomeSceneCard';
+import { HomeCloudMessageCard, HomeDeviceAlertCard } from '../components/HomeAlertCard';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { AppBackground } from '../components/AppBackground';
+import {
+  RoomCandidate,
+  RoomChip,
+  InfoSpecProperty,
+  InfoPropertyTarget,
+  InfoMetricRange,
+  InfoDeviceEntry,
+  InfoMetricResult,
+  InfoMetricCardConfig,
+  OverviewCardConfig,
+  AlertItem,
+  AlertPropertyInfo
+} from '../models/HomePageModels';
 import { DeviceDetailRouteParam, DeviceManageRouteParam } from '../models/NavRouteParams';
+import { DeviceEvent } from '../events/DeviceEventBus';
 import { DeviceController } from '../controllers/DeviceController';
 import { DevicePropertyParam, DevicePropertyResult } from '../controllers/DeviceTransport';
 import { MIoTSpecInstance } from '../models/MIotSpecModels';
@@ -62,6 +86,15 @@ import { DeviceRemovalStore } from '../storage/DeviceRemovalStore';
 import { DeviceOverrideStore } from '../storage/DeviceOverrideStore';
 import { MessageReadStore } from '../storage/MessageReadStore';
 import { Haptic } from '../utils/Haptic';
+import {
+  buildCardPointLightEffect,
+  buildCardSystemMaterial,
+  buildPillSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  deviceCardBackground
+} from '../utils/SystemMaterial';
 
 const TITLE_BAR_HEIGHT_FREE: number = 137;
 const CONTENT_TOP_OFFSET: number = 137;
@@ -73,112 +106,24 @@ const SIDE_BAR_WIDTH_MIN: number = 80;
 const SIDE_BAR_WIDTH_MAX: number = 320;
 const MAX_CONTENT_WIDTH: number = 1080;
 const ROOM_ALL_KEY: string = '__all_rooms__';
+const ROOM_ACTIVE_KEY: string = '__active_on__';
 const ROOM_UNROOMED_KEY: string = '__unroomed__';
-
-interface RoomCandidate {
-  key: string;
-  name: string;
-  roomId: string;
-  dids: string[];
-}
-
-interface RoomChip {
-  key: string;
-  name: string;
-  roomId: string;
-  dids: string[];
-  count: number;
-}
-
-interface InfoSpecProperty {
-  siid: number;
-  piid: number;
-  unit: string;
-}
-
-interface InfoPropertyTarget {
-  did: string;
-  name: string;
-  roomName: string;
-  siid: number;
-  piid: number;
-  unit: string;
-}
-
-interface InfoMetricRange {
-  min: number;
-  max: number;
-  count: number;
-  average: number;
-}
-
-interface InfoDeviceEntry {
-  did: string;
-  name: string;
-  roomName: string;
-  valueText: string;
-}
-
-interface InfoMetricResult {
-  range: InfoMetricRange;
-  entries: InfoDeviceEntry[];
-}
-
-interface InfoMetricCardConfig {
-  title: string;
-  rangeText: string;
-  moreText: string;
-}
-
-interface OverviewCardConfig {
-  title: string;
-  rangeText: string;
-  moreText: string;
-  sheetIndex: number;
-  icon: Resource;
-}
-
-interface AlertItem {
-  did: string;
-  deviceName: string;
-  roomName: string;
-  type: string;
-  title: string;
-  detail: string;
-  level: string;
-}
-
-interface AlertPropertyInfo {
-  siid: number;
-  piid: number;
-  used: boolean;
-}
 
 @Entry
 @Component
 struct HomePage {
   @StorageLink('cardsFromTop') cardsFromTop: boolean = true;
   @StorageLink('homeSmoothSwitch') homeSmoothSwitch: boolean = false;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
+  @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
+  @StorageLink('smartHoldingEnabled') smartHoldingEnabled: boolean = true;
+  @StorageProp('holdingHandSide') holdingHandSide: string = 'right';
   @StorageLink('fontMode') fontMode: string = 'system';
   @StorageLink('fontFamilyEn') fontFamilyEn: string = 'system';
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -188,11 +133,11 @@ struct HomePage {
   }
 
   private textPrimaryColor(): string {
-    return this.isDarkMode ? '#EDF1F7' : '#1A1A1A';
+    return HwColor.textPrimary;
   }
 
   private textSecondaryColor(): string {
-    return this.isDarkMode ? '#9BA8BC' : '#7A8089';
+    return HwColor.textSecondary;
   }
   @Provide('pageInfos') pageInfos: NavPathStack = new NavPathStack();
   private tabsController: HdsTabsController = new HdsTabsController();
@@ -250,13 +195,21 @@ struct HomePage {
   // 电源属性装载版本号：Map 本身不是状态，属性更新后靠它触发卡片重渲染
   @State quickPowerVersion: number = 0;
   private quickPowerProps: Map<string, AlertPropertyInfo> = new Map();
-  private quickSwitchTapHandled: boolean = false;  // 房间排序：长按拖动中（跟手偏移 + 交换动画）
+  @State quickPending: string[] = [];
+  private confirmedPower: Set<string> = new Set();
+  private quickReadVersion: Map<string, number> = new Map();
+  private unsubscribePower?: () => void;
+  // 房间排序：长按拖动中（跟手偏移 + 交换动画）
   @State draggingRoomKey: string = '';
   @State roomDragDx: number = 0;
   private roomDragConsumed: number = 0;
   private roomChipWidths: Map<string, number> = new Map();
   @State filteredDevices: XiaomiDevice[] = [];
   @State searchKeyword: string = '';
+  @State showHomeSearch: boolean = false;
+  @State failedIconDids: string[] = [];
+  @State deviceIconUrls: Record<string, string> = {};
+  @State deviceIconVersion: number = 0;
   @State favoriteDevices: string[] = [];
   @State nameOverrides: Record<string, string> = {};
   @State deviceSortMode: string = 'smart';
@@ -302,15 +255,19 @@ struct HomePage {
   @State alertsLoading: boolean = false;
   @State cloudMessages: MijiaMessageItem[] = [];
   @State cloudMessageLoading: boolean = false;
-  @State cloudMessageLoaded: boolean = false;
+  @State cloudMessageError: string = '';
   @State unreadMessageIds: string[] = [];
   @State skeletonPlaceholders: number[] = [0, 1, 2, 3, 4, 5];
   @State overviewSkeletonPlaceholders: number[] = [0, 1, 2, 3];
   // 通知点击直达：EntryAbility 解析 want 后写入，首页消费后清空
   @StorageProp('pendingDeviceDetailDid') @Watch('onPendingDeviceDidChanged') pendingDeviceDetailDid: string = '';
+  @StorageProp('pendingHomeTab') @Watch('onPendingHomeTabChanged') pendingHomeTab: number = -1;
+  @StorageProp('pendingActionToast') @Watch('onPendingActionToastChanged') pendingActionToast: string = '';
   private homeSwitchInFlight: boolean = false;
   private loadDataSeq: number = 0;
   private timerTickerId: number = -1;
+  private lastQuickRefreshAt: number = 0;
+  private quickRefreshInFlight: boolean = false;
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('首页');
@@ -319,24 +276,42 @@ struct HomePage {
     this.loadDeviceOverrides();
     // 快捷开关：恢复上次的电源属性与状态，按钮冷启动立即可见
     this.loadPersistedQuickPower();
-    this.loadData(true);
+    this.unsubscribePower = xiaomiDataService.getEventBus().subscribe('property_changed', (event: DeviceEvent) => {
+      const prop = event.payload as DevicePropertyResult;
+      const power = this.quickPowerProps.get(event.did);
+      if (power?.siid === prop.siid && power.piid === prop.piid) {
+        this.updateQuickState(event.did, switchState(prop.value));
+        this.persistQuickPowerStates();
+      }
+    });
+    this.loadData(true).then(() => {
+      if (!this.isWearable && this.allVisibleDevices.length) {
+        this.refreshInfoOnEnter();
+      }
+    });
     this.loadAccount();
     if (!this.isWearable) {
       this.startInfoRefreshTimer();
-      this.refreshInfoOnEnter();
     }
     this.checkDueTimers();
     this.startTimerTicker();
-    // 冷启动经通知点入：等待首页与导航栈就绪后消费待处理 did
+    // 冷启动经通知或快捷方式点入：等待首页与导航栈就绪后消费待处理跳转与提示
     const pendingDid = AppStorage.get<string>('pendingDeviceDetailDid');
-    if (pendingDid !== undefined && pendingDid.length > 0) {
+    const pendingTab = AppStorage.get<number>('pendingHomeTab');
+    const pendingToast = AppStorage.get<string>('pendingActionToast');
+    if ((pendingDid !== undefined && pendingDid.length > 0) ||
+      (pendingTab !== undefined && pendingTab >= 0) ||
+      (pendingToast !== undefined && pendingToast.length > 0)) {
       setTimeout((): void => {
+        this.consumePendingHomeTab();
         this.consumePendingDeviceDetail();
+        this.consumePendingActionToast();
       }, 600);
     }
   }
 
   aboutToDisappear(): void {
+    this.unsubscribePower?.();
     this.stopInfoRefreshTimer();
     this.stopTimerTicker();
   }
@@ -346,10 +321,10 @@ struct HomePage {
     this.loadDeviceOverrides();
     this.rebuildRoomChips();
     this.applyDeviceVisibility();
-    // 从详情页返回时同步本地智能、补检到期定时，并刷新快捷开关状态
+    // 从详情页返回时同步本地智能、补检到期定时，并按节流刷新快捷开关状态
     this.loadLocalScenes();
     this.checkDueTimers();
-    this.loadQuickSwitchStates();
+    this.loadQuickSwitchStates(false);
   }
 
   /** 同步本地设备覆盖数据（改名 / 收藏 / 排序模式），详情页修改后返回时刷新 */
@@ -395,7 +370,7 @@ struct HomePage {
     this.errorMessage = '';
     this.statusMessage = '';
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, forceRefresh);
       if (seq !== this.loadDataSeq) {
         return;
@@ -438,6 +413,10 @@ struct HomePage {
       }
       this.updateFilteredDevices();
       this.loadQuickSwitchStates();
+      this.loadDeviceIcons(displayDevices);
+      if (this.scenes.length === 0 && !this.scenesLoading) {
+        this.loadScenes(false);
+      }
       FeedbackLogService.recordOperation('PAGE',
         `首页设备列表: 共 ${displayDevices.length} 台，${this.deviceListSummary(displayDevices)}`);
       const excludeOptions: InfoExcludeOption[] = [];
@@ -463,7 +442,7 @@ struct HomePage {
       if (seq !== this.loadDataSeq) {
         return;
       }
-      this.errorMessage = err instanceof Error ? err.message : '加载家庭数据失败';
+      this.errorMessage = userMessage(err as Error, '加载家庭数据失败');
       Logger.error('load home data failed, %{public}s', this.errorMessage);
       if (err instanceof XiaomiAuthError) {
         await xiaomiDataService.clearSession();
@@ -520,7 +499,7 @@ struct HomePage {
       }
       if (targetHomes.length === 0 && this.selectedHomeId.length > 0 &&
         this.selectedHomeId !== ALL_HOMES_ID) {
-        const snapshot = await xiaomiDataService.getHomeSnapshot(getContext(this) as common.UIAbilityContext,
+        const snapshot = await xiaomiDataService.getHomeSnapshot(this.getUIContext().getHostContext() as common.UIAbilityContext,
           false);
         const homeList = JSON.parse(snapshot.homesJson) as XiaomiHome[];
         for (let i = 0; i < homeList.length; i++) {
@@ -541,9 +520,10 @@ struct HomePage {
         }
       }
       this.scenes = list;
+      WidgetSyncService.cacheManualScenes(this.getUIContext().getHostContext() as common.UIAbilityContext, list);
       FeedbackLogService.recordOperation('PAGE', `智能页自动化: ${list.length} 条`);
     } catch (err) {
-      this.scenesError = err instanceof Error ? err.message : '加载自动化失败';
+      this.scenesError = userMessage(err as Error, '加载自动化失败');
       Logger.error('load scenes failed, %{public}s', this.scenesError);
       if (err instanceof XiaomiAuthError) {
         await xiaomiDataService.clearSession();
@@ -581,7 +561,7 @@ struct HomePage {
       Logger.error('run scene failed, %{public}s',
         err instanceof Error ? err.message : String(err));
       this.getUIContext().getPromptAction().showToast({
-        message: err instanceof Error ? err.message : '执行自动化失败'
+        message: userMessage(err as Error, '执行自动化失败')
       });
     }
   }
@@ -600,19 +580,12 @@ struct HomePage {
       return;
     }
     try {
-      const firstDid = scene.actions[0].did;
-      let firstDevice: XiaomiDevice | undefined = undefined;
-      for (let i = 0; i < this.allVisibleDevices.length; i++) {
-        if (this.allVisibleDevices[i].did === firstDid) {
-          firstDevice = this.allVisibleDevices[i];
-          break;
-        }
-      }
-      const controller = await xiaomiDataService.getDeviceController(firstDevice);
       let failed = 0;
       for (let i = 0; i < scene.actions.length; i++) {
         const action = scene.actions[i];
         try {
+          const device = this.allVisibleDevices.find((d: XiaomiDevice): boolean => d.did === action.did);
+          const controller = await xiaomiDataService.getDeviceController(device);
           await controller.setProperty(action.did, action.siid, action.piid, action.value);
         } catch (err) {
           failed++;
@@ -625,7 +598,7 @@ struct HomePage {
       });
     } catch (err) {
       this.getUIContext().getPromptAction().showToast({
-        message: err instanceof Error ? err.message : '执行智能失败'
+        message: userMessage(err as Error, '执行智能失败')
       });
     }
   }
@@ -741,23 +714,15 @@ struct HomePage {
     return key === 'local' ? this.localScenes.length : this.scenesForCategory(key).length;
   }
 
-  /** 灯光类设备判断（与 deviceSymbol 灯泡分支一致的关键字） */
-  private isLightDevice(device: XiaomiDevice): boolean {
-    const text = `${device.model} ${device.name}`.toLowerCase();
-    return text.includes('lamp') || text.includes('light') || text.includes('yeelight') ||
-      text.includes('bulb') || text.includes('灯');
-  }
-
-  /** 在 spec 中查找可写布尔型电源属性 */
   private hasQuickSwitch(device: XiaomiDevice): boolean {
     const power = this.quickPowerProps.get(device.did);
-    return power !== undefined && power.used;
+    return device.online && power !== undefined && power.used;
   }
 
   /** 恢复持久化的快捷开关属性与状态（冷启动按钮立即可见，颜色为上次已知状态） */
   private loadPersistedQuickPower(): void {
     try {
-      const propsRaw = AppSettingsStore.getString('quick_power_props_v1', '');
+      const propsRaw = AppSettingsStore.getString('quick_power_props_v2', '');
       if (propsRaw.length > 0) {
         const props = JSON.parse(propsRaw) as Record<string, AlertPropertyInfo>;
         const dids = Object.keys(props);
@@ -765,7 +730,7 @@ struct HomePage {
           this.quickPowerProps.set(dids[i], props[dids[i]]);
         }
       }
-      const statesRaw = AppSettingsStore.getString('quick_power_states_v1', '');
+      const statesRaw = AppSettingsStore.getString('quick_power_states_v2', '');
       if (statesRaw.length > 0) {
         this.quickPowerStates = JSON.parse(statesRaw) as Record<string, boolean>;
       }
@@ -780,121 +745,215 @@ struct HomePage {
     this.quickPowerProps.forEach((value: AlertPropertyInfo, did: string) => {
       payload[did] = value;
     });
-    AppSettingsStore.setString('quick_power_props_v1', JSON.stringify(payload));
+    try {
+      AppSettingsStore.setString('quick_power_props_v2', JSON.stringify(payload));
+    } catch (err) {
+      Logger.warn('快捷开关属性缓存写入失败');
+    }
   }
 
   private persistQuickPowerStates(): void {
-    AppSettingsStore.setString('quick_power_states_v1', JSON.stringify(this.quickPowerStates));
-  }
-
-  /** 首页快捷开关：并行加载每台在线设备的电源属性与当前开关状态 */
-  async loadQuickSwitchStates(): Promise<void> {
-    const tasks: Promise<void>[] = [];
-    for (let i = 0; i < this.allVisibleDevices.length; i++) {
-      const device = this.allVisibleDevices[i];
-      if (!device.online) {
-        continue;
-      }
-      tasks.push(this.loadQuickSwitchForDevice(device));
-    }
     try {
-      await Promise.all(tasks);
+      AppSettingsStore.setString('quick_power_states_v2', JSON.stringify(this.quickPowerStates));
     } catch (err) {
-      // 单设备失败不影响其他设备
+      Logger.warn('快捷开关状态缓存写入失败');
     }
-    this.persistQuickPowerProps();
   }
 
-  private async loadQuickSwitchForDevice(device: XiaomiDevice): Promise<void> {
-    let power = this.quickPowerProps.get(device.did);
-    if (power === undefined) {
-      if (this.isRouterDevice(device)) {
-        return;
-      }
-      try {
-        const context = getContext(this) as common.UIAbilityContext;
-        const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
-        const found = this.findPowerProperty(spec);
-        // 无电源属性（传感器/网关/IR 虚拟设备等）标记为不可开关，不再重试
-        power = found === null ? { siid: -1, piid: -1, used: false } : found;
-        this.quickPowerProps.set(device.did, power);
-        if (!power.used) {
-          return;
-        }
-        this.quickPowerVersion++;
-      } catch (err) {
-        // spec 加载失败，下次进入首页重试
-        return;
-      }
-    }
-    if (!power.used) {
+  /** 首页快捷开关：分批解析未知规格 + 合并批量读取在线设备电源状态 */
+  async loadQuickSwitchStates(force: boolean = true): Promise<void> {
+    if (this.quickRefreshInFlight) {
       return;
     }
-    await this.refreshQuickSwitchState(device, power);
+    const now = Date.now();
+    if (!force && this.lastQuickRefreshAt > 0 && now - this.lastQuickRefreshAt < 3000) {
+      return;
+    }
+    this.quickRefreshInFlight = true;
+    try {
+      const onlineDevices: XiaomiDevice[] = [];
+      const needSpec: XiaomiDevice[] = [];
+      for (let i = 0; i < this.allVisibleDevices.length; i++) {
+        const device = this.allVisibleDevices[i];
+        if (!device.online) {
+          this.confirmedPower.delete(device.did);
+          continue;
+        }
+        onlineDevices.push(device);
+        if (this.quickPowerProps.get(device.did) === undefined && !this.isRouterDevice(device)) {
+          needSpec.push(device);
+        }
+      }
+
+      // 1) 分批解析尚未缓存电源属性的设备规格（最多 4 路并发）
+      if (needSpec.length > 0) {
+        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+        let propsAdded = false;
+        const specBatchSize = 4;
+        for (let start = 0; start < needSpec.length; start += specBatchSize) {
+          const batch = needSpec.slice(start, start + specBatchSize);
+          await Promise.all(batch.map(async (device: XiaomiDevice): Promise<void> => {
+            try {
+              const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+              const found = this.findPowerProperty(spec);
+              // 无电源属性（传感器/网关/IR 虚拟设备等）标记为不可开关，不再重试
+              const power: AlertPropertyInfo = found === null ? { siid: -1, piid: -1, used: false } : found;
+              this.quickPowerProps.set(device.did, power);
+              if (power.used) {
+                propsAdded = true;
+              }
+            } catch (_err) {
+              // spec 加载失败，下次进入首页重试
+            }
+          }));
+        }
+        if (propsAdded) {
+          this.quickPowerVersion++;
+        }
+        this.persistQuickPowerProps();
+      }
+
+      // 2) 收集所有具备电源开关的在线设备，合并批量读取
+      const params: DevicePropertyParam[] = [];
+      const deviceByDid = new Map<string, XiaomiDevice>();
+      const readVersions = new Map<string, number>();
+      for (let i = 0; i < onlineDevices.length; i++) {
+        const device = onlineDevices[i];
+        const power = this.quickPowerProps.get(device.did);
+        if (power === undefined || !power.used) {
+          continue;
+        }
+        const version = (this.quickReadVersion.get(device.did) ?? 0) + 1;
+        this.quickReadVersion.set(device.did, version);
+        readVersions.set(device.did, version);
+        deviceByDid.set(device.did, device);
+        params.push({
+          did: device.did,
+          siid: power.siid,
+          piid: power.piid
+        });
+      }
+
+      if (params.length > 0) {
+        const updatedValues = new Map<string, boolean | undefined>();
+        let batchUpdated = false;
+        const controller = await xiaomiDataService.getDeviceController();
+        const chunkSize = 20;
+        for (let start = 0; start < params.length; start += chunkSize) {
+          const chunk = params.slice(start, start + chunkSize);
+          try {
+            const results = await controller.getProperties(chunk[0].did, chunk);
+            for (let j = 0; j < results.length; j++) {
+              const item = results[j];
+              if (this.quickReadVersion.get(item.did) !== readVersions.get(item.did)) {
+                continue;
+              }
+              const parsed = switchState(item.value);
+              this.confirmedPower.add(item.did);
+              this.quickReadVersion.set(item.did, (readVersions.get(item.did) ?? 0) + 1);
+              updatedValues.set(item.did, parsed);
+              batchUpdated = true;
+            }
+          } catch (_err) {
+            // 批量失败时仅回退当前批次单台读取
+            await Promise.all(chunk.map(async (p: DevicePropertyParam): Promise<void> => {
+              const dev = deviceByDid.get(p.did);
+              const power = this.quickPowerProps.get(p.did);
+              if (dev !== undefined && power !== undefined && power.used) {
+                await this.refreshQuickSwitchState(dev, power);
+              }
+            }));
+          }
+        }
+        if (batchUpdated) {
+          const nextStates: Record<string, boolean> = {};
+          const existingKeys = Object.keys(this.quickPowerStates);
+          for (let i = 0; i < existingKeys.length; i++) {
+            const key = existingKeys[i];
+            if (!updatedValues.has(key)) {
+              nextStates[key] = this.quickPowerStates[key];
+            }
+          }
+          updatedValues.forEach((val: boolean | undefined, did: string) => {
+            if (val !== undefined) {
+              nextStates[did] = val;
+            }
+          });
+          this.quickPowerStates = nextStates;
+          if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
+            this.updateFilteredDevices();
+          }
+        }
+      }
+      this.lastQuickRefreshAt = Date.now();
+      this.persistQuickPowerStates();
+    } finally {
+      this.quickRefreshInFlight = false;
+    }
+  }
+
+  private updateQuickState(did: string, value: boolean | undefined): void {
+    this.confirmedPower.add(did);
+    this.quickReadVersion.set(did, (this.quickReadVersion.get(did) ?? 0) + 1);
+    const next: Record<string, boolean> = {};
+    for (const key of Object.keys(this.quickPowerStates)) {
+      if (key !== did) {
+        next[key] = this.quickPowerStates[key];
+      }
+    }
+    if (value !== undefined) {
+      next[did] = value;
+    }
+    this.quickPowerStates = next;
   }
 
   async refreshQuickSwitchState(device: XiaomiDevice, power: AlertPropertyInfo): Promise<void> {
+    const did = device.did;
+    const version = (this.quickReadVersion.get(did) ?? 0) + 1;
+    this.quickReadVersion.set(did, version);
+    let state: boolean | undefined = undefined;
     try {
       const controller = await xiaomiDataService.getDeviceController(device);
-      const results = await controller.getProperties(device.did, [
-        { did: device.did, siid: power.siid, piid: power.piid }
-      ]);
-      if (results.length > 0) {
-        const next: Record<string, boolean> = this.copyQuickPowerStates();
-        next[device.did] = results[0].value === true;
-        this.quickPowerStates = next;
-        this.persistQuickPowerStates();
-      }
+      state = switchState(await controller.getProperty(did, power.siid, power.piid));
     } catch (err) {
-      // 读取失败保持未知态（灰灯）
+      Logger.warn('未能读取快捷开关状态');
+    }
+    if (this.quickReadVersion.get(did) === version) {
+      this.updateQuickState(did, state);
     }
   }
 
   async toggleQuickSwitch(device: XiaomiDevice): Promise<void> {
-    const power = this.quickPowerProps.get(device.did);
-    if (power === undefined || !power.used) {
+    const did = device.did;
+    const power = this.quickPowerProps.get(did);
+    const current = this.quickPowerStates[did];
+    if (!device.online || !power?.used || this.quickPending.includes(did)) {
       return;
     }
-    const current = this.quickPowerStates[device.did] === true;
-    const next: Record<string, boolean> = this.copyQuickPowerStates();
-    next[device.did] = !current;
-    this.quickPowerStates = next;
+    this.quickPending = this.quickPending.concat([did]);
     Haptic.soft();
-    FeedbackLogService.recordOperation('UI', `快捷开关 ${this.homeDisplayName(device)} → ${!current ? '开' : '关'}`);
     try {
-      const controller = await xiaomiDataService.getDeviceController(device);
-      await controller.setProperty(device.did, power.siid, power.piid, !current);
-    } catch (err) {
-      // 失败回滚
-      const rollback: Record<string, boolean> = this.copyQuickPowerStates();
-      rollback[device.did] = current;
-      this.quickPowerStates = rollback;
-    }
-  }
-
-  private copyQuickPowerStates(): Record<string, boolean> {
-    const copy: Record<string, boolean> = {};
-    const dids = Object.keys(this.quickPowerStates);
-    for (let i = 0; i < dids.length; i++) {
-      copy[dids[i]] = this.quickPowerStates[dids[i]];
-    }
-    return copy;
-  }
-
-  private findPowerProperty(spec: MIoTSpecInstance): AlertPropertyInfo | null {    for (let i = 0; i < spec.services.length; i++) {
-      const service = spec.services[i];
-      for (let j = 0; j < service.properties.length; j++) {
-        const prop = service.properties[j];
-        if (!prop.writable || prop.format.toLowerCase() !== 'bool') {
-          continue;
-        }
-        const text = `${prop.name} ${prop.description} ${prop.type}`.toLowerCase();
-        if (text.includes('power') || text.includes('switch') || text.includes('开关') || text.includes('开')) {
-          return { siid: service.iid, piid: prop.iid, used: true };
-        }
+      // 状态缺失时只刷新，避免误开设备。
+      if (current === undefined || !this.confirmedPower.has(did)) {
+        await this.refreshQuickSwitchState(device, power);
+        this.getUIContext().getPromptAction().showToast({
+          message: this.quickPowerStates[did] === undefined ? '未读取到电源状态，请进入详情操作' : '状态已刷新，再点一次切换'
+        });
+        return;
       }
+      const controller = await xiaomiDataService.getDeviceController(device);
+      await controller.setProperty(did, power.siid, power.piid, !current);
+    } catch (err) {
+      this.getUIContext().getPromptAction().showToast({ message: '开关操作未确认，请核对设备状态' });
+      await this.refreshQuickSwitchState(device, power);
+    } finally {
+      this.quickPending = this.quickPending.filter((key: string): boolean => key !== did);
     }
-    return null;
+  }
+
+  private findPowerProperty(spec: MIoTSpecInstance): AlertPropertyInfo | null {
+    const power = findPrimaryPower(spec);
+    return power === null || !power.readable ? null : { siid: power.siid, piid: power.piid, used: true };
   }
 
   private confirmLightsOff(): void {
@@ -923,7 +982,7 @@ struct HomePage {
     const lights: XiaomiDevice[] = [];
     for (let i = 0; i < this.allVisibleDevices.length; i++) {
       const device = this.allVisibleDevices[i];
-      if (device.online && this.isLightDevice(device)) {
+      if (device.online && isLightDevice(device)) {
         lights.push(device);
       }
     }
@@ -934,16 +993,16 @@ struct HomePage {
     this.lightsOffing = true;
     let failed = 0;
     try {
-      const controller = await xiaomiDataService.getDeviceController(lights[0]);
       for (let i = 0; i < lights.length; i++) {
         const light = lights[i];
         try {
-          const spec = await xiaomiDataService.getDeviceSpecForDevice(light);
+          const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(light, this.getUIContext().getHostContext() as common.UIAbilityContext);
           const power = this.findPowerProperty(spec);
           if (power === null) {
             failed++;
             continue;
           }
+          const controller = await xiaomiDataService.getDeviceController(light);
           await controller.setProperty(light.did, power.siid, power.piid, false);
         } catch (err) {
           failed++;
@@ -1054,7 +1113,7 @@ struct HomePage {
         }
         let spec: MIoTSpecInstance;
         try {
-          spec = await xiaomiDataService.getDeviceSpecForDevice(device);
+          spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, this.getUIContext().getHostContext() as common.UIAbilityContext);
         } catch (err) {
           Logger.warn('load alert spec failed for %{public}s, %{public}s',
             device.did, err instanceof Error ? err.message : String(err));
@@ -1156,12 +1215,20 @@ struct HomePage {
       return;
     }
     this.cloudMessageLoading = true;
+    this.cloudMessageError = '';
+    const homeId = this.selectedHomeId;
     try {
-      const items = await xiaomiDataService.getCloudMessageList(this.selectedHomeId);
+      const items = await xiaomiDataService.getCloudMessageList(homeId);
+      if (homeId !== this.selectedHomeId) {
+        return;
+      }
       this.cloudMessages = items;
-      this.cloudMessageLoaded = true;
       this.refreshUnreadMessages();
     } catch (err) {
+      if (homeId !== this.selectedHomeId) {
+        return;
+      }
+      this.cloudMessageError = userMessage(err as Error, '云端消息加载失败');
       Logger.warn('load cloud messages failed, %{public}s',
         err instanceof Error ? err.message : String(err));
       if (err instanceof XiaomiAuthError) {
@@ -1170,6 +1237,9 @@ struct HomePage {
       }
     } finally {
       this.cloudMessageLoading = false;
+      if (homeId !== this.selectedHomeId && this.activeTab === 2) {
+        this.refreshCloudMessages();
+      }
     }
   }
 
@@ -1213,16 +1283,50 @@ struct HomePage {
       return;
     }
     AppStorage.setOrCreate('pendingDeviceDetailDid', '');
-    const target = this.allVisibleDevices.find((device: XiaomiDevice): boolean => device.did === did);
-    if (target !== undefined && this.isRouterDevice(target)) {
-      return;
-    }
     this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(did));
   }
 
   /** 热启动经通知点入时由 @Watch 触发 */
   onPendingDeviceDidChanged(): void {
     this.consumePendingDeviceDetail();
+  }
+
+  /** 消费快捷方式 / 小艺指令的待切标签页 */
+  private consumePendingHomeTab(): void {
+    const tab = this.pendingHomeTab;
+    if (tab === undefined || tab < 0) {
+      return;
+    }
+    AppStorage.setOrCreate('pendingHomeTab', -1);
+    if (this.isWearable || tab > 3) {
+      return;
+    }
+    try {
+      this.tabsController.changeIndex(tab);
+    } catch (_err) {
+    }
+    this.onTabSelected(tab);
+  }
+
+  onPendingHomeTabChanged(): void {
+    this.consumePendingHomeTab();
+  }
+
+  /** 消费冷启动快捷指令结果提示 */
+  private consumePendingActionToast(): void {
+    const msg = this.pendingActionToast;
+    if (msg === undefined || msg.length === 0) {
+      return;
+    }
+    AppStorage.setOrCreate('pendingActionToast', '');
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: msg });
+    } catch (_err) {
+    }
+  }
+
+  onPendingActionToastChanged(): void {
+    this.consumePendingActionToast();
   }
 
   private formatCloudMessageTime(timeSec: number): string {
@@ -1294,11 +1398,20 @@ struct HomePage {
       return;
     }
     this.homeSwitchInFlight = true;
+    this.cloudMessages = [];
+    this.cloudMessageError = '';
+    this.unreadMessageIds = [];
     try {
       // 先等设备列表加载完成，再刷新智能与信息提醒，避免用到旧家庭数据
       await this.loadData(true);
       await this.loadScenes(false);
+      if (this.activeTab === 2) {
+        this.refreshCloudMessages();
+      }
       await this.buildAlerts();
+      if (this.activeTab === 0) {
+        this.loadInfoData(false);
+      }
     } finally {
       this.homeSwitchInFlight = false;
     }
@@ -1374,7 +1487,7 @@ struct HomePage {
         const environmentOnly = this.isEnvironmentSensorDevice(device);
         let spec: MIoTSpecInstance;
         try {
-          spec = await xiaomiDataService.getDeviceSpecForDevice(device);
+          spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, this.getUIContext().getHostContext() as common.UIAbilityContext);
         } catch (err) {
           Logger.warn('load info spec failed for %{public}s, %{public}s',
             device.did, err instanceof Error ? err.message : String(err));
@@ -1419,8 +1532,8 @@ struct HomePage {
           };
           pm25Targets.push(pm25Target);
         }
-        const switchProp = this.findSwitchProperty(spec);
-        if (switchProp !== null) {
+        const switchProp = findPrimaryPower(spec);
+        if (switchProp !== null && switchProp.readable) {
           const switchTarget: InfoPropertyTarget = {
             did: device.did,
             name: device.name,
@@ -1482,7 +1595,7 @@ struct HomePage {
         `信息页内容: 温度=${this.temperatureRangeText} 湿度=${this.humidityRangeText} PM2.5=${this.pm25RangeText} 在线设备=${this.onDeviceCount} 设备总数=${familyDevices.length}`);
     } catch (err) {
       if (!silent) {
-        this.infoError = err instanceof Error ? err.message : '加载信息页数据失败';
+        this.infoError = userMessage(err as Error, '加载信息页数据失败');
       }
       Logger.error('load info data failed, %{public}s',
         err instanceof Error ? err.message : String(err));
@@ -1567,36 +1680,6 @@ struct HomePage {
     return null;
   }
 
-  private findSwitchProperty(spec: MIoTSpecInstance): InfoSpecProperty | null {
-    for (let i = 0; i < spec.services.length; i++) {
-      const service = spec.services[i];
-      for (let j = 0; j < service.properties.length; j++) {
-        const prop = service.properties[j];
-        if (!prop.readable) {
-          continue;
-        }
-        if (prop.format.toLowerCase() !== 'bool') {
-          continue;
-        }
-        const text = `${prop.name} ${prop.description} ${prop.type}`.toLowerCase();
-        const isPowerSwitch = text.includes('switch') || text.includes('power') ||
-          prop.name === 'on';
-        if (!isPowerSwitch) {
-          continue;
-        }
-        if (text.includes('lock') || text.includes('physical control')) {
-          continue;
-        }
-        return {
-          siid: service.iid,
-          piid: prop.iid,
-          unit: ''
-        };
-      }
-    }
-    return null;
-  }
-
   private async fetchSwitchOnDevices(
     controller: DeviceController,
     targets: InfoPropertyTarget[]
@@ -1629,7 +1712,7 @@ struct HomePage {
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
       const key = `${target.did}.${target.siid}.${target.piid}`;
-      if (!this.isOnValue(valueMap.get(key))) {
+      if (switchState(valueMap.get(key)) !== true) {
         continue;
       }
       const entry: InfoDeviceEntry = {
@@ -1641,10 +1724,6 @@ struct HomePage {
       entries.push(entry);
     }
     return entries;
-  }
-
-  private isOnValue(value: Object | undefined): boolean {
-    return value === true || value === 1 || value === 'true' || value === '1';
   }
 
   private async fetchInfoMetric(
@@ -2138,11 +2217,7 @@ struct HomePage {
         symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.info_circle'))
       })
         .onClick(() => {
-          if (this.isRouterDevice(device)) {
-            this.showRouterWarningDialog(device.did);
-          } else {
-            this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(device.did));
-          }
+          this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(device.did));
         })
     }
   }
@@ -2184,10 +2259,10 @@ struct HomePage {
               .width('100%')
               .height(44)
               .fontSize(15)
-              .fontColor(Color.White)
-              .placeholderColor(MijiaOverviewCardText)
+              .fontColor(HwColor.textPrimary)
+              .placeholderColor(HwColor.textSecondary)
               .backgroundColor(Color.Transparent)
-              .caretColor(MijiaOverviewCardValue)
+              .caretColor(HwColor.primary)
               .onChange((value: string) => {
                 this.renameValue = value;
               })
@@ -2263,6 +2338,13 @@ struct HomePage {
       roomId: '',
       dids: [],
       count: this.allVisibleDevices.length
+    });
+    chips.push({
+      key: ROOM_ACTIVE_KEY,
+      name: '开启中',
+      roomId: '',
+      dids: [],
+      count: 0
     });
     const source = this.allVisibleDevices;
     const candidates: RoomCandidate[] = [];
@@ -2342,7 +2424,16 @@ struct HomePage {
   private updateFilteredDevices(): void {
     const keyword = this.searchKeyword.trim().toLowerCase();
     let base: XiaomiDevice[] = this.devices;
-    if (this.selectedRoomKey !== ROOM_ALL_KEY) {
+    if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
+      const activeOnly: XiaomiDevice[] = [];
+      for (let i = 0; i < this.devices.length; i++) {
+        const d = this.devices[i];
+        if (d.online && this.quickPowerStates[d.did] === true) {
+          activeOnly.push(d);
+        }
+      }
+      base = activeOnly;
+    } else if (this.selectedRoomKey !== ROOM_ALL_KEY) {
       const chip = this.findChip(this.selectedRoomKey);
       if (chip !== null) {
         const roomFiltered: XiaomiDevice[] = [];
@@ -2448,24 +2539,27 @@ struct HomePage {
   @Builder
   tabIcon(index: number) {
     if (index === 0) {
-      SymbolGlyph(this.activeTab === 0 ? $r('sys.symbol.house_fill') : $r('sys.symbol.house'))
-        .fontSize(24)
-        .fontColor([this.activeTab === 0 ? HwColor.primary : this.textSecondaryColor()])
+      Image(this.activeTab === 0 ? $r('app.media.ic_tab_home_on') : $r('app.media.ic_tab_home_off'))
+        .width(24)
+        .height(24)
+        .objectFit(ImageFit.Contain)
     } else if (index === 1 && this.isWearable) {
-      SymbolGlyph((this.activeTab === 1 || this.activeTab === 3)
-        ? $r('sys.symbol.person_fill') : $r('sys.symbol.person'))
-        .fontSize(24)
-        .fontColor([(this.activeTab === 1 || this.activeTab === 3)
-          ? HwColor.primary : this.textSecondaryColor()])
+      Image((this.activeTab === 1 || this.activeTab === 3)
+        ? $r('app.media.ic_tab_mine_on') : $r('app.media.ic_tab_mine_off'))
+        .width(24)
+        .height(24)
+        .objectFit(ImageFit.Contain)
     } else if (index === 1) {
-      SymbolGlyph(this.activeTab === 1 ? $r('sys.symbol.bolt_fill') : $r('sys.symbol.bolt'))
-        .fontSize(24)
-        .fontColor([this.activeTab === 1 ? HwColor.primary : this.textSecondaryColor()])
+      Image(this.activeTab === 1 ? $r('app.media.ic_tab_smart_on') : $r('app.media.ic_tab_smart_off'))
+        .width(24)
+        .height(24)
+        .objectFit(ImageFit.Contain)
     } else if (index === 2) {
       Stack({ alignContent: Alignment.TopEnd }) {
-        SymbolGlyph(this.activeTab === 2 ? $r('sys.symbol.bell_fill') : $r('sys.symbol.bell'))
-          .fontSize(24)
-          .fontColor([this.activeTab === 2 ? HwColor.primary : this.textSecondaryColor()])
+        Image(this.activeTab === 2 ? $r('app.media.ic_tab_alert_on') : $r('app.media.ic_tab_alert_off'))
+          .width(24)
+          .height(24)
+          .objectFit(ImageFit.Contain)
         if (this.cloudMessages.length > 0 && this.activeTab !== 2) {
           Circle()
             .width(8)
@@ -2475,9 +2569,10 @@ struct HomePage {
         }
       }
     } else {
-      SymbolGlyph(this.activeTab === 3 ? $r('sys.symbol.person_fill') : $r('sys.symbol.person'))
-        .fontSize(24)
-        .fontColor([this.activeTab === 3 ? HwColor.primary : this.textSecondaryColor()])
+      Image(this.activeTab === 3 ? $r('app.media.ic_tab_mine_on') : $r('app.media.ic_tab_mine_off'))
+        .width(24)
+        .height(24)
+        .objectFit(ImageFit.Contain)
     }
   }
 
@@ -2500,38 +2595,33 @@ struct HomePage {
 
   tabBarStyle(index: number): BottomTabBarStyle {
     if (index === 0) {
-      const homeNormal = new SymbolGlyphModifier($r('sys.symbol.house'));
-      homeNormal.fontColor([this.textSecondaryColor()]);
-      const homeSelected = new SymbolGlyphModifier($r('sys.symbol.house_fill'));
-      homeSelected.fontColor([HwColor.primary]);
-      return new BottomTabBarStyle({ normal: homeNormal, selected: homeSelected }, '首页');
+      return new BottomTabBarStyle(
+        this.activeTab === 0 ? $r('app.media.ic_tab_home_on') : $r('app.media.ic_tab_home_off'),
+        '首页'
+      );
     }
     if (index === 1 && this.isWearable) {
-      const mineNormal = new SymbolGlyphModifier($r('sys.symbol.person'));
-      mineNormal.fontColor([this.textSecondaryColor()]);
-      const mineSelected = new SymbolGlyphModifier($r('sys.symbol.person_fill'));
-      mineSelected.fontColor([HwColor.primary]);
-      return new BottomTabBarStyle({ normal: mineNormal, selected: mineSelected }, '我的');
+      return new BottomTabBarStyle(
+        (this.activeTab === 1 || this.activeTab === 3) ? $r('app.media.ic_tab_mine_on') : $r('app.media.ic_tab_mine_off'),
+        '我的'
+      );
     }
     if (index === 1) {
-      const smartNormal = new SymbolGlyphModifier($r('sys.symbol.bolt'));
-      smartNormal.fontColor([this.textSecondaryColor()]);
-      const smartSelected = new SymbolGlyphModifier($r('sys.symbol.bolt_fill'));
-      smartSelected.fontColor([HwColor.primary]);
-      return new BottomTabBarStyle({ normal: smartNormal, selected: smartSelected }, '智能');
+      return new BottomTabBarStyle(
+        this.activeTab === 1 ? $r('app.media.ic_tab_smart_on') : $r('app.media.ic_tab_smart_off'),
+        '智能'
+      );
     }
     if (index === 2) {
-      const alertNormal = new SymbolGlyphModifier($r('sys.symbol.bell'));
-      alertNormal.fontColor([this.textSecondaryColor()]);
-      const alertSelected = new SymbolGlyphModifier($r('sys.symbol.bell_fill'));
-      alertSelected.fontColor([HwColor.primary]);
-      return new BottomTabBarStyle({ normal: alertNormal, selected: alertSelected }, '信息');
+      return new BottomTabBarStyle(
+        this.activeTab === 2 ? $r('app.media.ic_tab_alert_on') : $r('app.media.ic_tab_alert_off'),
+        '信息'
+      );
     }
-    const mineNormal = new SymbolGlyphModifier($r('sys.symbol.person'));
-    mineNormal.fontColor([this.textSecondaryColor()]);
-    const mineSelected = new SymbolGlyphModifier($r('sys.symbol.person_fill'));
-    mineSelected.fontColor([HwColor.primary]);
-    return new BottomTabBarStyle({ normal: mineNormal, selected: mineSelected }, '我的');
+    return new BottomTabBarStyle(
+      this.activeTab === 3 ? $r('app.media.ic_tab_mine_on') : $r('app.media.ic_tab_mine_off'),
+      '我的'
+    );
   }
 
   @Builder
@@ -2540,10 +2630,9 @@ struct HomePage {
       Column({ space: 2 }) {
         Text(this.pageTitle())
           .fontFamily(this.appFontFamily(this.pageTitle()))
-          .fontWeight(this.appFontWeight())
-          .fontSize(20)
+          .fontSize(22)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.activeTab === 0 && this.selectedHomeName.length > 0) {
@@ -2551,7 +2640,7 @@ struct HomePage {
             .fontFamily(this.appFontFamily(this.selectedHomeName))
             .fontWeight(this.appFontWeight())
             .fontSize(12)
-            .fontColor('#B3FFFFFF')
+            .fontColor(HwColor.textSecondary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
@@ -2564,7 +2653,6 @@ struct HomePage {
           symbol: $r('sys.symbol.house'),
           buttonSize: 36,
           iconSize: 18,
-          tint: '#FFFFFF',
           onAction: (): void => {
             FeedbackLogService.recordOperation('UI', '打开选择家庭');
             this.showFamilySheet = true;
@@ -2575,59 +2663,32 @@ struct HomePage {
     .width('100%')
     .height(56 + this.statusBarHeight)
     .padding({ left: 20, right: 20, top: this.statusBarHeight })
-    .linearGradient({
-      angle: 90,
-      colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-    })
-    .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+    .backgroundColor(this.isDarkMode ? '#E611161C' : '#E6F5F7FA')
   }
 
   private isRouterDevice(device: XiaomiDevice): boolean {
     return device.model.includes('router') || device.name.includes('路由');
   }
 
-  private showRouterWarningDialog(did: string): void {
-    this.getUIContext().showAlertDialog({
-      title: '警告',
-      message: '本软件暂不支持控制路由器，但您仍可手动修改这些参数',
-      primaryButton: {
-        value: '取消',
-        fontColor: HwColor.primary,
-        action: (): void => {
-        }
-      },
-      secondaryButton: {
-        value: '我已知悉风险并继续',
-        fontColor: HwColor.danger,
-        action: (): void => {
-          this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(did));
-        }
-      }
-    });
-  }
-
   @Builder
   roomChip(chip: RoomChip) {
-    Row({ space: 5 }) {
+    Column({ space: 5 }) {
       Text(chip.name)
         .fontFamily(this.appFontFamily(chip.name))
-        .fontWeight(this.appFontWeight())
-        .fontSize(14)
-        .fontColor(this.selectedRoomKey === chip.key ? HwColor.primary : Color.White)
+        .fontWeight(this.selectedRoomKey === chip.key ? FontWeight.Medium : FontWeight.Normal)
+        .fontSize(15)
+        .fontColor(this.selectedRoomKey === chip.key ? Color.White : '#EBFFFFFF')
         .maxLines(1)
-      Text(String(chip.count))
-        .fontFamily(this.appFontFamily(String(chip.count)))
-        .fontWeight(this.appFontWeight())
-        .fontSize(11)
-        .fontColor(this.selectedRoomKey === chip.key ? HwColor.primary : Color.White)
-        .opacity(0.75)
-        .maxLines(1)
+      Row()
+        .width(20)
+        .height(3)
+        .borderRadius(2)
+        .backgroundColor(this.selectedRoomKey === chip.key ? Color.White : Color.Transparent)
     }
-    .height(32)
-    .padding({ left: 14, right: 14 })
-    .borderRadius(16)
-    .backgroundColor(this.selectedRoomKey === chip.key ? Color.White : (this.isDarkMode ? '#33FFFFFF' : '#14000000'))
-    .alignItems(VerticalAlign.Center)
+    .height(36)
+    .padding({ left: 6, right: 6, top: 4 })
+    .alignItems(HorizontalAlign.Center)
+    .justifyContent(FlexAlign.End)
     .opacity(this.draggingRoomKey === chip.key ? 0.92 : 1)
     .scale(this.draggingRoomKey === chip.key ? { x: 1.06, y: 1.06 } : { x: 1, y: 1 })
     .translate({ x: this.draggingRoomKey === chip.key ? this.roomDragDx : 0 })
@@ -2636,16 +2697,13 @@ struct HomePage {
       this.roomChipWidths.set(chip.key, typeof widthValue === 'number' ? widthValue : 60);
     })
     .zIndex(this.draggingRoomKey === chip.key ? 10 : 1)
-    .shadow(this.draggingRoomKey === chip.key ? {
-      radius: 12, color: '#40000000', offsetY: 4
-    } : { radius: 0, color: Color.Transparent })
     .onClick(() => {
       this.selectRoom(chip.key);
     })
     .gesture(GestureGroup(GestureMode.Sequence,
       LongPressGesture({ repeat: false, duration: 350 })
         .onAction(() => {
-          if (chip.key === ROOM_ALL_KEY || chip.key === ROOM_UNROOMED_KEY) {
+          if (chip.key === ROOM_ALL_KEY || chip.key === ROOM_ACTIVE_KEY || chip.key === ROOM_UNROOMED_KEY) {
             return;
           }
           this.draggingRoomKey = chip.key;
@@ -2681,8 +2739,11 @@ struct HomePage {
     const effective = offsetX - this.roomDragConsumed;
     this.roomDragDx = effective;
     const target = effective > 0 ? index + 1 : index - 1;
-    if (target <= 0 || target >= chips.length - 1) {
-      // 不越过「全屋」/「未分类」
+    const headCount = this.fixedHeadChipCount(chips);
+    const hasUnroomed = chips.length > 0 && chips[chips.length - 1].key === ROOM_UNROOMED_KEY;
+    const maxSortableIndex = hasUnroomed ? chips.length - 2 : chips.length - 1;
+    if (target < headCount || target > maxSortableIndex) {
+      // 不越过「全屋」/「开启中」/「未分类」
       return;
     }
     const draggedWidth = this.roomChipWidths.get(chips[index].key) ?? 60;
@@ -2715,17 +2776,29 @@ struct HomePage {
     this.getUIContext().animateTo({ duration: 150, curve: Curve.EaseOut }, (): void => {
       this.roomDragDx = 0;
     });
+    const headCount = this.fixedHeadChipCount(this.roomChips);
+    const hasUnroomed = this.roomChips.length > 0 && this.roomChips[this.roomChips.length - 1].key === ROOM_UNROOMED_KEY;
+    const endIdx = hasUnroomed ? this.roomChips.length - 1 : this.roomChips.length;
     const order: string[] = [];
-    for (let i = 1; i < this.roomChips.length - 1; i++) {
+    for (let i = headCount; i < endIdx; i++) {
       order.push(this.roomChips[i].name);
     }
     AppSettingsStore.setStringArray('home_room_order_v1', order);
   }
 
-  /** 按保存的顺序排列房间胶囊（全屋固定最前、未分类固定最后） */
+  private fixedHeadChipCount(chips: RoomChip[]): number {
+    let count = 0;
+    while (count < chips.length && (chips[count].key === ROOM_ALL_KEY || chips[count].key === ROOM_ACTIVE_KEY)) {
+      count++;
+    }
+    return count;
+  }
+
+  /** 按保存的顺序排列房间胶囊（全屋/开启中固定最前、未分类固定最后） */
   private sortRoomChipsByPreference(chips: RoomChip[]): RoomChip[] {
     const saved = AppSettingsStore.getStringArray('home_room_order_v1', []);
-    if (saved.length === 0 || chips.length <= 3) {
+    const headCount = this.fixedHeadChipCount(chips);
+    if (saved.length === 0 || chips.length <= headCount + 1) {
       return chips;
     }
     const order = new Map<string, number>();
@@ -2733,9 +2806,9 @@ struct HomePage {
       order.set(saved[i], i);
     }
     const hasUnroomed = chips[chips.length - 1].key === ROOM_UNROOMED_KEY;
-    const head: RoomChip[] = [chips[0]];
+    const head: RoomChip[] = chips.slice(0, headCount);
     const tail: RoomChip[] = hasUnroomed ? [chips[chips.length - 1]] : [];
-    const middle = chips.slice(1, chips.length - (hasUnroomed ? 1 : 0));
+    const middle = chips.slice(headCount, chips.length - (hasUnroomed ? 1 : 0));
     middle.sort((a: RoomChip, b: RoomChip): number => {
       const ai = order.has(a.name) ? (order.get(a.name) as number) : 9999;
       const bi = order.has(b.name) ? (order.get(b.name) as number) : 9999;
@@ -2754,12 +2827,12 @@ struct HomePage {
   @Builder
   roomChipBar() {
     Scroll() {
-      Row({ space: 8 }) {
+      Row({ space: 18 }) {
         ForEach(this.roomChips, (chip: RoomChip) => {
           this.roomChip(chip)
         }, (chip: RoomChip) => chip.key)
       }
-      .height(36)
+      .height(38)
       .alignItems(VerticalAlign.Center)
       .padding({ left: 20, right: 20 })
     }
@@ -2767,38 +2840,63 @@ struct HomePage {
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.None)
     .width('100%')
-    .height(36)
+    .height(38)
   }
 
   @Builder
   homeHeader() {
-    Column() {
-      Row({ space: 6 }) {
-        Row({ space: 4 }) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        Row({ space: 6 }) {
           Text(this.pageTitle())
             .fontFamily(this.appFontFamily(this.pageTitle()))
-            .fontWeight(this.appFontWeight())
-            .fontSize(20)
+            .fontSize(24)
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph($r('sys.symbol.chevron_down'))
             .fontSize(14)
-            .fontColor([Color.White])
-            .opacity(0.85)
+            .fontColor(['#D9FFFFFF'])
         }
-        .height(40)
-        .padding({ left: 8, right: 8 })
+        .height(42)
         .alignItems(VerticalAlign.Center)
         .layoutWeight(1)
         .onClick(() => {
           FeedbackLogService.recordOperation('UI', '点击家庭名选择家庭');
           this.showFamilySheet = true;
         })
+
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(18)
+            .fontColor([Color.White])
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(18)
+        .backgroundColor(this.showHomeSearch ? '#40FFFFFF' : '#24FFFFFF')
+        .onClick(() => {
+          this.showHomeSearch = !this.showHomeSearch;
+          if (!this.showHomeSearch && this.searchKeyword.length > 0) {
+            this.searchKeyword = '';
+            this.updateFilteredDevices();
+          }
+        })
+
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.line_3_horizontal'))
+            .fontSize(18)
+            .fontColor([Color.White])
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(18)
+        .backgroundColor('#24FFFFFF')
+        .bindMenu(this.deviceSortMenu())
       }
       .width('100%')
-      .height(52)
+      .height(48)
       .padding({ left: 20, right: 20 })
       .alignItems(VerticalAlign.Center)
 
@@ -2808,12 +2906,15 @@ struct HomePage {
     }
     .width('100%')
     .linearGradient({
-      angle: 90,
-      colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
+      angle: 180,
+      colors: this.wallpaperImage.length > 0
+        ? (this.isDarkMode ? [['#CC0E1E30', 0.0], ['#000E1E30', 1.0]] : [['#992D6BA3', 0.0], ['#002D6BA3', 1.0]])
+        : (this.isDarkMode
+          ? [['#FA0E1E30', 0.0], ['#E6112338', 0.78], ['#0014283F', 1.0]]
+          : [['#FA346D9F', 0.0], ['#F2447BA8', 0.78], ['#006BA8D9', 1.0]])
     })
-    .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
-    .height(this.statusBarHeight + 96)
-    .padding({ top: this.statusBarHeight })
+    .height(this.statusBarHeight + (this.roomChips.length > 1 ? 104 : 62))
+    .padding({ top: this.statusBarHeight + 6, bottom: 4 })
   }
 
   @Styles
@@ -2821,9 +2922,55 @@ struct HomePage {
     .backgroundColor(MijiaOverviewCardPressed)
   }
 
+  /** 按设备型号/名称映射自定义双色质感图标 */
+  private deviceFallbackIcon(device: XiaomiDevice): Resource {
+    const text = `${device.model} ${device.name}`.toLowerCase();
+    if (text.includes('fishbowl') || text.includes('fish-tank') || text.includes('鱼缸')) {
+      return $r('app.media.ic_dev_fishbowl');
+    }
+    if (text.includes('light') || text.includes('lamp') || text.includes('bulb') || text.includes('灯')) {
+      return $r('app.media.ic_dev_light');
+    }
+    if (text.includes('acpartner') || text.includes('airconditioner') || text.includes('air_conditioner') ||
+      text.includes('空调')) {
+      return $r('app.media.ic_dev_ac');
+    }
+    if (text.includes('airpurifier') || text.includes('air_purifier') || text.includes('humidifier') ||
+      text.includes('净化') || text.includes('加湿') || text.includes('除湿')) {
+      return $r('app.media.ic_dev_purifier');
+    }
+    if (text.includes('socket') || text.includes('plug') || text.includes('插座') || text.includes('排插')) {
+      return $r('app.media.ic_dev_plug');
+    }
+    if (text.includes('camera') || text.includes('ipc') || text.includes('cctv') || text.includes('摄像头') ||
+      text.includes('监控')) {
+      return $r('app.media.ic_dev_camera');
+    }
+    if (text.includes('lock') || text.includes('门锁')) {
+      return $r('app.media.ic_dev_lock');
+    }
+    if (text.includes('speaker') || text.includes('sound') || text.includes('aiplayer') || text.includes('音箱') ||
+      text.includes('音响')) {
+      return $r('app.media.ic_dev_speaker');
+    }
+    if (text.includes('curtain') || text.includes('窗帘')) {
+      return $r('app.media.ic_dev_curtain');
+    }
+    if (text.includes('router') || text.includes('路由')) {
+      return $r('app.media.ic_dev_router');
+    }
+    if (text.includes('sensor') || text.includes('传感器') || text.includes('感应')) {
+      return $r('app.media.ic_dev_sensor');
+    }
+    return $r('app.media.ic_dev_generic');
+  }
+
   /** 按设备型号/名称关键字映射系统符号，避免设备图标全是灯泡 */
   private deviceSymbol(device: XiaomiDevice): Resource {
     const text = `${device.model} ${device.name}`.toLowerCase();
+    if (text.includes('fishbowl') || text.includes('fish-tank') || text.includes('鱼缸')) {
+      return $r('sys.symbol.drop_fill');
+    }
     if (text.includes('acpartner') || text.includes('airconditioner') || text.includes('air_conditioner') ||
       text.includes('空调')) {
       return $r('sys.symbol.snowflake');
@@ -2904,22 +3051,26 @@ struct HomePage {
   @Builder
   overviewCard($$: OverviewCardConfig) {
     Column({ space: 6 }) {
-      SymbolGlyph($$.icon)
-        .fontSize(20)
-        .fontColor([MijiaOverviewCardValue])
-      Text($$.title)
-        .fontFamily(this.appFontFamily($$.title))
-        .fontWeight(this.appFontWeight())
-        .fontSize(12)
-        .fontColor(MijiaOverviewCardText)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Row({ space: 6 }) {
+        Image($$.icon)
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+        Text($$.title)
+          .fontFamily(this.appFontFamily($$.title))
+          .fontWeight(FontWeight.Medium)
+          .fontSize(13)
+          .fontColor(this.textSecondaryColor())
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(VerticalAlign.Center)
+
       Text($$.rangeText)
         .fontFamily(this.appFontFamily($$.rangeText))
-        .fontWeight(this.appFontWeight())
         .fontSize(22)
         .fontWeight(FontWeight.Bold)
-        .fontColor(MijiaOverviewCardValue)
+        .fontColor(this.textPrimaryColor())
         .maxLines(1)
         .minFontSize(15)
         .maxFontSize(22)
@@ -2930,24 +3081,30 @@ struct HomePage {
         Text($$.moreText)
           .fontFamily(this.appFontFamily($$.moreText))
           .fontWeight(this.appFontWeight())
-          .fontSize(10)
-          .fontColor(MijiaOverviewCardText)
-          .opacity(0.7)
+          .fontSize(11)
+          .fontColor(this.textSecondaryColor())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
     }
     .width('100%')
-    .constraintSize({ minHeight: 118 })
+    .constraintSize({ minHeight: 100 })
     .alignItems(HorizontalAlign.Start)
-    .justifyContent(FlexAlign.Start)
-    .padding(12)
-    .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .stateStyles({ pressed: this.overviewCardPressedStyle })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ y: 12 })))
+    .justifyContent(FlexAlign.SpaceBetween)
+    .padding(14)
+    .borderRadius(20)
+    .backgroundColor(deviceCardBackground(this.glassCardEnabled, this.isDarkMode, false))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
+    .stateStyles({
+      pressed: { .opacity(0.84) },
+      normal: { .opacity(1) }
+    })
   }
 
   /** 设备加载中的骨架屏：先模拟概览卡占位（仅全屋视图），再模拟设备卡片布局的灰色占位块 */
@@ -3024,164 +3181,277 @@ struct HomePage {
     .width('100%')
   }
 
+  private resolvedDeviceIcon(device: XiaomiDevice): string {
+    if (device.icon.length > 0) {
+      return device.icon;
+    }
+    const cached = this.deviceIconUrls[device.model];
+    return cached !== undefined ? cached : '';
+  }
+
+  private loadDeviceIcons(devices: XiaomiDevice[]): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const nextUrls: Record<string, string> = {};
+    const existingKeys = Object.keys(this.deviceIconUrls);
+    for (let i = 0; i < existingKeys.length; i++) {
+      nextUrls[existingKeys[i]] = this.deviceIconUrls[existingKeys[i]];
+    }
+    const toFetch: string[] = [];
+    const seen = new Set<string>();
+    let changed = false;
+    for (let i = 0; i < devices.length; i++) {
+      const device = devices[i];
+      if (device.icon.length > 0 || device.model.length === 0 || seen.has(device.model)) {
+        continue;
+      }
+      seen.add(device.model);
+      const cached = deviceIconService.getCachedIconUrl(device.model, context);
+      if (cached.length > 0) {
+        if (nextUrls[device.model] !== cached) {
+          nextUrls[device.model] = cached;
+          changed = true;
+        }
+      } else if (!deviceIconService.hasCacheEntry(device.model, context)) {
+        toFetch.push(device.model);
+      }
+    }
+    if (changed) {
+      this.deviceIconUrls = nextUrls;
+      this.deviceIconVersion++;
+    }
+    if (toFetch.length === 0) {
+      return;
+    }
+    this.fetchDeviceIconsInBatches(toFetch, context).catch(() => {
+    });
+  }
+
+  private async fetchDeviceIconsInBatches(
+    models: string[],
+    context: common.UIAbilityContext
+  ): Promise<void> {
+    const batchSize = 4;
+    for (let start = 0; start < models.length; start += batchSize) {
+      const batch = models.slice(start, start + batchSize);
+      const resolved = await Promise.all(batch.map(async (model: string): Promise<[string, string]> => {
+        const url = await deviceIconService.resolveIconUrl(model, context);
+        return [model, url];
+      }));
+      let batchChanged = false;
+      const updated: Record<string, string> = {};
+      const keys = Object.keys(this.deviceIconUrls);
+      for (let i = 0; i < keys.length; i++) {
+        updated[keys[i]] = this.deviceIconUrls[keys[i]];
+      }
+      for (let i = 0; i < resolved.length; i++) {
+        const model = resolved[i][0];
+        const url = resolved[i][1];
+        if (url.length > 0 && updated[model] !== url) {
+          updated[model] = url;
+          batchChanged = true;
+        }
+      }
+      if (batchChanged) {
+        this.deviceIconUrls = updated;
+        this.deviceIconVersion++;
+      }
+    }
+  }
+
+  private homeManualScenes(): XiaomiScene[] {
+    return this.scenes.filter((s: XiaomiScene): boolean => s.type === 'manual');
+  }
+
+  private hasOverviewMetric(text: string): boolean {
+    const trimmed = text.trim();
+    return trimmed.length > 0 && trimmed !== '--';
+  }
+
+  private hasAnyOverviewCard(): boolean {
+    return this.hasOverviewMetric(this.temperatureRangeText) ||
+      this.hasOverviewMetric(this.humidityRangeText) ||
+      this.hasOverviewMetric(this.pm25RangeText) ||
+      this.onDeviceCount > 0;
+  }
+
+  @Builder
+  homeSceneShortcutStrip() {
+    if (this.homeManualScenes().length > 0 || this.localScenes.length > 0) {
+      Scroll() {
+        Row({ space: 10 }) {
+          ForEach(this.homeManualScenes(), (scene: XiaomiScene) => {
+            Row({ space: 8 }) {
+              Image(scene.name.includes('晚安') || scene.name.includes('睡')
+                ? $r('app.media.ic_scene_night') : $r('app.media.ic_scene_bolt'))
+                .width(18)
+                .height(18)
+                .objectFit(ImageFit.Contain)
+              Text(scene.name)
+                .fontFamily(this.appFontFamily(scene.name))
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textPrimaryColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .height(44)
+            .padding({ left: 16, right: 18 })
+            .borderRadius(16)
+            .backgroundColor(deviceCardBackground(this.glassCardEnabled, this.isDarkMode, false))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
+            .systemMaterial(buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
+            .alignItems(VerticalAlign.Center)
+            .stateStyles({
+              pressed: { .opacity(0.75) },
+              normal: { .opacity(1) }
+            })
+            .onClick(() => {
+              Haptic.soft();
+              this.runSceneById(scene);
+            })
+          }, (scene: XiaomiScene) => `hs_${scene.sceneId}`)
+
+          ForEach(this.localScenes, (scene: LocalScene) => {
+            Row({ space: 8 }) {
+              Image($r('app.media.ic_scene_bolt'))
+                .width(18)
+                .height(18)
+                .objectFit(ImageFit.Contain)
+              Text(scene.name)
+                .fontFamily(this.appFontFamily(scene.name))
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textPrimaryColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .height(44)
+            .padding({ left: 16, right: 18 })
+            .borderRadius(16)
+            .backgroundColor(deviceCardBackground(this.glassCardEnabled, this.isDarkMode, false))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
+            .systemMaterial(buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
+            .alignItems(VerticalAlign.Center)
+            .stateStyles({
+              pressed: { .opacity(0.75) },
+              normal: { .opacity(1) }
+            })
+            .onClick(() => {
+              Haptic.soft();
+              this.execLocalScene(scene);
+            })
+          }, (scene: LocalScene) => `hl_${scene.sceneId}`)
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.None)
+      .width('100%')
+    }
+  }
+
+  private quickStatus(device: XiaomiDevice): string {
+    if (!device.online) {
+      return '离线';
+    }
+    if (this.quickPending.includes(device.did)) {
+      return '处理中';
+    }
+    const state = this.quickPowerStates[device.did];
+    if (state !== undefined && !this.confirmedPower.has(device.did)) {
+      return state ? '上次开启' : '上次关闭';
+    }
+    return state === undefined ? '待刷新' : (state ? '已开启' : '已关闭');
+  }
+
   @Builder
   deviceGridCard(device: XiaomiDevice) {
-    Column({ space: 6 }) {
-      Row() {
-        Stack({ alignContent: Alignment.Center }) {
-          if (device.icon.length > 0) {
-            Image(device.icon)
-              .width(44)
-              .height(44)
-              .objectFit(ImageFit.Contain)
-          } else {
-            SymbolGlyph(this.deviceSymbol(device))
-              .fontSize(24)
-              .fontColor([MijiaOverviewCardValue])
-          }
+    Column() {
+      HomeDeviceCard({
+        displayName: this.homeDisplayName(device),
+        locationText: this.deviceLocation(device) || '未分配房间',
+        statusText: this.quickStatus(device),
+        showStatus: !device.online || (this.quickPowerVersion >= 0 && this.hasQuickSwitch(device)),
+        iconUrl: this.deviceIconVersion >= 0 ? this.resolvedDeviceIcon(device) : '',
+        fallbackIcon: this.deviceFallbackIcon(device),
+        online: device.online,
+        isFavorite: this.isFavoriteDevice(device.did),
+        hasQuickSwitch: this.quickPowerVersion >= 0 && this.hasQuickSwitch(device),
+        isPowerKnown: this.quickPowerStates[device.did] !== undefined,
+        isPowerOn: this.quickPowerStates[device.did] === true,
+        isPending: this.quickPending.includes(device.did),
+        isDarkMode: this.isDarkMode,
+        glassCardEnabled: this.glassCardEnabled,
+        immersiveLightEnabled: this.immersiveLightEnabled,
+        leftHandMode: this.smartHoldingEnabled && this.holdingHandSide === 'left',
+        nameFontFamily: this.appFontFamily(this.homeDisplayName(device)),
+        textPrimaryColor: this.textPrimaryColor(),
+        textSecondaryColor: this.textSecondaryColor(),
+        onOpen: () => {
+          Haptic.soft();
+          FeedbackLogService.recordOperation('UI', `点击设备 ${this.homeDisplayName(device)} (${device.did})`);
+          this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(device.did));
+        },
+        onToggle: () => {
+          this.toggleQuickSwitch(device);
         }
-        .width(48)
-        .height(48)
-        .borderRadius(12)
-        .backgroundColor('#5C6876')
-
-        Blank()
-          .layoutWeight(1)
-
-        if (this.isFavoriteDevice(device.did)) {
-          SymbolGlyph($r('sys.symbol.star_fill'))
-            .fontSize(14)
-            .fontColor(['#FFC53D'])
-        }
-
-        // 快捷开关：圆形电源按钮，开=绿灯 / 关闭或未知=灰灯（无描边）
-        // quickPowerVersion 作为渲染依赖：属性后台加载完成后触发此块重新求值
-        if (this.quickPowerVersion >= 0 && this.hasQuickSwitch(device)) {
-          Stack({ alignContent: Alignment.Center }) {
-            Circle()
-              .width(36)
-              .height(36)
-              .fill(this.quickPowerStates[device.did] === true ? HwColor.online : '#516073')
-            SymbolGlyph($r('sys.symbol.power'))
-              .fontSize(16)
-              .fontColor([this.quickPowerStates[device.did] === true ? Color.White : '#E6EEF7'])
-          }
-          .width(36)
-          .height(36)
-          .onClick(() => {
-            this.quickSwitchTapHandled = true;
-            this.toggleQuickSwitch(device);
-          })
-        }
-      }
-      .width('100%')
-      .justifyContent(FlexAlign.Start)
-
-      Text(this.homeDisplayName(device))
-        .fontFamily(this.appFontFamily(this.homeDisplayName(device)))
-        .fontWeight(this.appFontWeight())
-        .fontSize(15)
-        .fontColor(Color.White)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-
-      Row({ space: 4 }) {
-        Column()
-          .width(6)
-          .height(6)
-          .borderRadius(3)
-          .backgroundColor(device.online ? HwColor.online : '#8A93A2')
-        Text(this.deviceLocation(device).length > 0 ? this.deviceLocation(device) : (device.online ? '在线' : '离线'))
-          .fontFamily(this.appFontFamily(this.deviceLocation(device).length > 0 ? this.deviceLocation(device) : (device.online ? '在线' : '离线')))
-          .fontWeight(this.appFontWeight())
-          .fontSize(11)
-          .fontColor(MijiaOverviewCardText)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .justifyContent(FlexAlign.Start)
+      })
     }
     .width('100%')
-    .padding(12)
-    .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .stateStyles({
-      pressed: {
-        .opacity(0.75)
-      },
-      normal: {
-        .opacity(1)
-      }
-    })
-    .onClick(() => {
-      if (this.quickSwitchTapHandled) {
-        // 点的是快捷开关，不进入详情页
-        this.quickSwitchTapHandled = false;
-        return;
-      }
-      Haptic.soft();
-      FeedbackLogService.recordOperation('UI', `点击设备 ${this.homeDisplayName(device)} (${device.did})`);
-      if (this.isRouterDevice(device)) {
-        this.showRouterWarningDialog(device.did);
-      } else {
-        this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(device.did));
-      }
-    })
     .bindContextMenu(this.deviceContextMenu(device), ResponseType.LongPress)
-    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ y: 12 })))
   }
 
   @Builder
   homeTabContent() {
     Column({ space: 12 }) {
-      Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 0))
+      Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 4))
 
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(16)
-          .fontColor([this.textSecondaryColor()])
-        TextInput({ text: this.searchKeyword, placeholder: '搜索设备名称、型号或房间' })
-          .layoutWeight(1)
-          .height(36)
-          .backgroundColor(Color.Transparent)
-          .padding(0)
-          .fontSize(14)
-          .placeholderFont({ size: 14 })
-          .fontColor(this.textPrimaryColor())
-          .placeholderColor(this.textSecondaryColor())
-          .caretColor(HwColor.primary)
-          .onChange((value: string) => {
-            this.searchKeyword = value;
-            this.updateFilteredDevices();
-          })
-        if (this.searchKeyword.length > 0) {
-          SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+      if (this.showHomeSearch || this.searchKeyword.length > 0) {
+        Row({ space: 10 }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(16)
             .fontColor([this.textSecondaryColor()])
-            .onClick(() => {
-              this.searchKeyword = '';
+          TextInput({ text: this.searchKeyword, placeholder: '搜索设备名称、型号或房间' })
+            .layoutWeight(1)
+            .height(42)
+            .backgroundColor(Color.Transparent)
+            .padding(0)
+            .fontSize(14)
+            .placeholderFont({ size: 14 })
+            .fontColor(this.textPrimaryColor())
+            .placeholderColor(this.textSecondaryColor())
+            .caretColor(HwColor.primary)
+            .onChange((value: string) => {
+              this.searchKeyword = value;
               this.updateFilteredDevices();
             })
+          if (this.searchKeyword.length > 0) {
+            SymbolGlyph($r('sys.symbol.xmark_circle_fill'))
+              .fontSize(16)
+              .fontColor([this.textSecondaryColor()])
+              .onClick(() => {
+                this.searchKeyword = '';
+                this.updateFilteredDevices();
+              })
+          }
         }
-        SymbolGlyph($r('sys.symbol.line_3_horizontal'))
-          .fontSize(18)
-          .fontColor([this.textSecondaryColor()])
-          .bindMenu(this.deviceSortMenu())
+        .width('100%')
+        .height(44)
+        .padding({ left: 16, right: 14 })
+        .borderRadius(16)
+        .backgroundColor(this.isDarkMode ? HwHomeCardDark : HwHomeCardLight)
       }
-      .width('100%')
-      .height(38)
-      .padding({ left: 14, right: 14 })
-      .borderRadius(19)
-      .backgroundColor(MijiaOverviewCard)
-      .bindSheet($$this.showRenameSheet, this.renameDeviceSheet(), {
-        height: SheetSize.MEDIUM,
-        dragBar: true,
-        backgroundColor: MijiaSheetBackground,
-        showClose: false
-      })
 
       if (this.loading) {
         this.deviceGridSkeleton()
@@ -3200,7 +3470,7 @@ struct HomePage {
           .fontSize(14)
           .fontColor(HwColor.primary)
       }
-      if (!this.loading && this.errorMessage.length === 0 && this.devices.length > 0 && this.filteredDevices.length === 0) {
+      if (!this.loading && this.errorMessage.length === 0 && this.filteredDevices.length === 0) {
         Text(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备'))
           .fontFamily(this.appFontFamily(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备')))
           .fontWeight(this.appFontWeight())
@@ -3211,114 +3481,114 @@ struct HomePage {
           .padding({ top: 24, bottom: 24 })
       }
 
-      // 概览卡片：可在设置中关闭（showOverviewCards）
-      if (this.showOverviewCards && this.selectedRoomKey === ROOM_ALL_KEY) {
+      if (this.selectedRoomKey === ROOM_ALL_KEY && this.searchKeyword.trim().length === 0) {
+        this.homeSceneShortcutStrip()
+      }
+
+      if (this.filteredDevices.length > 0) {
+        this.homeDeviceGrid()
+      }
+      if (this.showOverviewCards && this.selectedRoomKey === ROOM_ALL_KEY &&
+        this.searchKeyword.trim().length === 0 && this.hasAnyOverviewCard()) {
         Flex({
           wrap: FlexWrap.Wrap,
           justifyContent: FlexAlign.SpaceBetween,
           alignItems: ItemAlign.Start
         }) {
-          Column() {
-            this.overviewCard({
-              title: '温度',
-              rangeText: this.temperatureRangeText,
-              moreText: this.temperatureMoreText,
-              sheetIndex: 0,
-              icon: $r('sys.symbol.thermometer')
+          if (this.hasOverviewMetric(this.temperatureRangeText)) {
+            Column() {
+              this.overviewCard({
+                title: '温度',
+                rangeText: this.temperatureRangeText,
+                moreText: this.temperatureMoreText,
+                sheetIndex: 0,
+                icon: $r('app.media.ic_metric_temp')
+              })
+            }
+            .width('48.5%')
+            .margin({ bottom: 12 })
+            .onClick(() => {
+              this.showTemperatureSheet = true;
+            })
+            .bindSheet($$this.showTemperatureSheet, this.temperatureDeviceSheet(), {
+              height: SheetSize.MEDIUM,
+              dragBar: true,
+              backgroundColor: MijiaSheetBackground,
+              showClose: false,
             })
           }
-          .width('48.5%')
-          .margin({ bottom: 12 })
-          .onClick(() => {
-            this.showTemperatureSheet = true;
-          })
-          .bindSheet($$this.showTemperatureSheet, this.temperatureDeviceSheet(), {
-            height: SheetSize.MEDIUM,
-            dragBar: true,
-            backgroundColor: MijiaSheetBackground,
-            showClose: false,
-          })
 
-          Column() {
-            this.overviewCard({
-              title: '湿度',
-              rangeText: this.humidityRangeText,
-              moreText: this.humidityMoreText,
-              sheetIndex: 1,
-              icon: $r('sys.symbol.drop')
+          if (this.hasOverviewMetric(this.humidityRangeText)) {
+            Column() {
+              this.overviewCard({
+                title: '湿度',
+                rangeText: this.humidityRangeText,
+                moreText: this.humidityMoreText,
+                sheetIndex: 1,
+                icon: $r('app.media.ic_metric_humidity')
+              })
+            }
+            .width('48.5%')
+            .margin({ bottom: 12 })
+            .onClick(() => {
+              this.showHumiditySheet = true;
+            })
+            .bindSheet($$this.showHumiditySheet, this.humidityDeviceSheet(), {
+              height: SheetSize.MEDIUM,
+              dragBar: true,
+              backgroundColor: MijiaSheetBackground,
+              showClose: false,
             })
           }
-          .width('48.5%')
-          .margin({ bottom: 12 })
-          .onClick(() => {
-            this.showHumiditySheet = true;
-          })
-          .bindSheet($$this.showHumiditySheet, this.humidityDeviceSheet(), {
-            height: SheetSize.MEDIUM,
-            dragBar: true,
-            backgroundColor: MijiaSheetBackground,
-            showClose: false,
-          })
 
-          Column() {
-            this.overviewCard({
-              title: 'PM2.5',
-              rangeText: this.pm25RangeText,
-              moreText: this.pm25MoreText,
-              sheetIndex: 2,
-              icon: $r('sys.symbol.leaf')
+          if (this.hasOverviewMetric(this.pm25RangeText)) {
+            Column() {
+              this.overviewCard({
+                title: 'PM2.5',
+                rangeText: this.pm25RangeText,
+                moreText: this.pm25MoreText,
+                sheetIndex: 2,
+                icon: $r('app.media.ic_mine_consumable')
+              })
+            }
+            .width('48.5%')
+            .margin({ bottom: 12 })
+            .onClick(() => {
+              this.showPm25Sheet = true;
+            })
+            .bindSheet($$this.showPm25Sheet, this.pm25DeviceSheet(), {
+              height: SheetSize.MEDIUM,
+              dragBar: true,
+              backgroundColor: MijiaSheetBackground,
+              showClose: false,
             })
           }
-          .width('48.5%')
-          .margin({ bottom: 12 })
-          .onClick(() => {
-            this.showPm25Sheet = true;
-          })
-          .bindSheet($$this.showPm25Sheet, this.pm25DeviceSheet(), {
-            height: SheetSize.MEDIUM,
-            dragBar: true,
-            backgroundColor: MijiaSheetBackground,
-            showClose: false,
-          })
 
-          Column() {
-            this.overviewCard({
-              title: '开启中',
-              rangeText: `${this.onDeviceCount} 台`,
-              moreText: '',
-              sheetIndex: 3,
-              icon: $r('sys.symbol.power')
+          if (this.onDeviceCount > 0) {
+            Column() {
+              this.overviewCard({
+                title: '开启中',
+                rangeText: `${this.onDeviceCount} 台`,
+                moreText: '',
+                sheetIndex: 3,
+                icon: $r('app.media.ic_metric_power')
+              })
+            }
+            .width('48.5%')
+            .margin({ bottom: 12 })
+            .onClick(() => {
+              this.showOnSheet = true;
+            })
+            .bindSheet($$this.showOnSheet, this.onDeviceSheet(), {
+              height: SheetSize.MEDIUM,
+              dragBar: true,
+              backgroundColor: MijiaSheetBackground,
+              showClose: false,
             })
           }
-          .width('48.5%')
-          .margin({ bottom: 12 })
-          .onClick(() => {
-            this.showOnSheet = true;
-          })
-          .bindSheet($$this.showOnSheet, this.onDeviceSheet(), {
-            height: SheetSize.MEDIUM,
-            dragBar: true,
-            backgroundColor: MijiaSheetBackground,
-            showClose: false,
-          })
         }
         .width('100%')
       }
-
-      Flex({
-        wrap: FlexWrap.Wrap,
-        justifyContent: FlexAlign.SpaceBetween,
-        alignItems: ItemAlign.Start
-      }) {
-        ForEach(this.filteredDevices, (device: XiaomiDevice) => {
-          Column() {
-            this.deviceGridCard(device)
-          }
-          .width('48.5%')
-          .margin({ bottom: 12 })
-        }, (device: XiaomiDevice) => device.did)
-      }
-      .width('100%')
 
       Blank()
         .height(this.isWideScreen ? 24 : BOTTOM_BAR_HEIGHT + BOTTOM_BAR_MARGIN + this.navigationBarHeight + 24)
@@ -3328,16 +3598,108 @@ struct HomePage {
       maxWidth: this.isWideScreen ? MAX_CONTENT_WIDTH : '100%'
     })
     .padding({ left: this.contentPadding(), right: this.contentPadding() })
+    .bindSheet($$this.showRenameSheet, this.renameDeviceSheet(), {
+      height: SheetSize.MEDIUM,
+      dragBar: true,
+      backgroundColor: MijiaSheetBackground,
+      showClose: false
+    })
+  }
+
+  @Builder
+  homeDeviceGrid() {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.SpaceBetween,
+      alignItems: ItemAlign.Start
+    }) {
+      ForEach(this.filteredDevices, (device: XiaomiDevice) => {
+        Column() {
+          this.deviceGridCard(device)
+        }
+        .width('48.5%')
+        .margin({ bottom: 12 })
+      }, (device: XiaomiDevice) => `${device.did}_${device.online}_${device.name}_${device.roomId}_${device.roomName}`)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  mineCustomIconRow(icon: Resource, label: string, onTap: () => void) {
+    Row({ space: 14 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Image(icon)
+          .width(22)
+          .height(22)
+          .objectFit(ImageFit.Contain)
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(12)
+      .backgroundColor(HwColor.accentFill)
+
+      Text(label)
+        .fontFamily(this.appFontFamily(label))
+        .fontWeight(FontWeight.Medium)
+        .fontSize(15)
+        .fontColor(HwColor.textPrimary)
+        .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(15)
+        .fontColor([HwColor.textSecondary])
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .alignItems(VerticalAlign.Center)
+    .stateStyles({
+      pressed: { .backgroundColor(MijiaOverviewCardPressed) },
+      normal: { .backgroundColor(Color.Transparent) }
+    })
+    .onClick(onTap)
+  }
+
+  @Builder
+  mineMenuRow(symbol: Resource, label: string, onTap: () => void) {
+    Row({ space: 14 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(symbol)
+          .fontSize(18)
+          .fontColor([HwColor.primary])
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(12)
+      .backgroundColor(HwColor.accentFill)
+
+      Text(label)
+        .fontFamily(this.appFontFamily(label))
+        .fontWeight(FontWeight.Medium)
+        .fontSize(15)
+        .fontColor(HwColor.textPrimary)
+        .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(15)
+        .fontColor([HwColor.textSecondary])
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+    .alignItems(VerticalAlign.Center)
+    .stateStyles({
+      pressed: { .backgroundColor(MijiaOverviewCardPressed) },
+      normal: { .backgroundColor(Color.Transparent) }
+    })
+    .onClick(onTap)
   }
 
   @Builder
   mineTabContent() {
     Column({ space: 14 }) {
-      // 我的页无大标题头，从状态栏下方开始显示即可
-      Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 12))
+      Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 8))
 
-      Column({ space: 12 }) {
-        Row({ space: 12 }) {
+      Column({ space: 0 }) {
+        Row({ space: 14 }) {
           if (this.accountAvatarUrl.length > 0) {
             Image(this.accountAvatarUrl)
               .width(56)
@@ -3345,30 +3707,25 @@ struct HomePage {
               .borderRadius(28)
               .objectFit(ImageFit.Cover)
           } else {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.person_fill'))
-                .fontSize(28)
-                .fontColor([MijiaOverviewCardText])
-            }
-            .width(56)
-            .height(56)
-            .borderRadius(28)
-            .backgroundColor('#5C6876')
+            Image($r('app.media.ic_mine_avatar'))
+              .width(56)
+              .height(56)
+              .borderRadius(28)
+              .objectFit(ImageFit.Cover)
           }
           Column({ space: 4 }) {
             Text(this.accountNickname || '已登录用户')
               .fontFamily(this.appFontFamily(this.accountNickname || '已登录用户'))
-              .fontWeight(this.appFontWeight())
-              .fontSize(17)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+              .fontSize(18)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(HwColor.textPrimary)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.accountUserId || '未获取到账号')
+            Text(this.accountUserId ? `小米 ID：${this.accountUserId}` : '未获取到账号')
               .fontFamily(this.appFontFamily(this.accountUserId || '未获取到账号'))
               .fontWeight(this.appFontWeight())
               .fontSize(13)
-              .fontColor(MijiaOverviewCardText)
+              .fontColor(HwColor.textSecondary)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
@@ -3376,201 +3733,66 @@ struct HomePage {
           .layoutWeight(1)
         }
         .width('100%')
+        .padding(18)
         .alignItems(VerticalAlign.Center)
-
-        Divider()
-          .color('#24FFFFFF')
-          .margin({ top: HwSpace.md, bottom: HwSpace.md })
-
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.arrow_right_to_line'))
-            .fontSize(18)
-            .fontColor([HwColor.danger])
-          Text('退出登录')
-            .fontFamily(this.appFontFamily('退出登录'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(HwColor.danger)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
-          this.showLogoutDialog();
-        })
       }
       .alignItems(HorizontalAlign.Start)
       .width('100%')
-      .padding(HwSpace.lg)
-      .borderRadius(HwRadius.card)
+      .borderRadius(20)
       .backgroundColor(MijiaOverviewCard)
-      .border({ width: 1, color: '#24FFFFFF' })
       .clip(true)
 
       Column() {
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.leaf'))
-            .fontSize(20)
-            .fontColor([Color.White])
-          Text('耗材中心')
-            .fontFamily(this.appFontFamily('耗材中心'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(Color.White)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .padding(HwSpace.lg)
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
+        this.mineCustomIconRow($r('app.media.ic_mine_consumable'), '耗材中心', () => {
           FeedbackLogService.recordOperation('UI', '进入耗材中心');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/ConsumablesPage' });
         })
-
-        Divider()
-          .color('#24FFFFFF')
-          .margin({ left: HwSpace.lg, right: HwSpace.lg })
-
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.house_fill'))
-            .fontSize(20)
-            .fontColor([Color.White])
-          Text('房间管理')
-            .fontFamily(this.appFontFamily('房间管理'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(Color.White)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .padding(HwSpace.lg)
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        this.mineCustomIconRow($r('app.media.ic_mine_room'), '房间管理', () => {
           FeedbackLogService.recordOperation('UI', '进入房间管理页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/RoomsPage' });
         })
-
-        Divider()
-          .color('#24FFFFFF')
-          .margin({ left: HwSpace.lg, right: HwSpace.lg })
-
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.gearshape'))
-            .fontSize(20)
-            .fontColor([Color.White])
-          Text('设备管理')
-            .fontFamily(this.appFontFamily('设备管理'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(Color.White)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .padding(HwSpace.lg)
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        this.mineCustomIconRow($r('app.media.ic_mine_device'), '设备管理', () => {
           FeedbackLogService.recordOperation('UI', '进入设备管理页');
           this.pageInfos.pushPathByName('deviceManage', new DeviceManageRouteParam());
         })
       }
       .width('100%')
-      .borderRadius(HwRadius.card)
+      .borderRadius(20)
       .backgroundColor(MijiaOverviewCard)
-      .border({ width: 1, color: '#24FFFFFF' })
       .clip(true)
 
       Column() {
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.gearshape'))
-            .fontSize(20)
-            .fontColor([Color.White])
-          Text('设置')
-            .fontFamily(this.appFontFamily('设置'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(Color.White)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .padding(HwSpace.lg)
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
+        this.mineCustomIconRow($r('app.media.ic_mine_settings'), '设置', () => {
           FeedbackLogService.recordOperation('UI', '进入设置页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/SettingsPage' });
         })
-
-        Divider()
-          .color('#24FFFFFF')
-          .margin({ left: HwSpace.lg, right: HwSpace.lg })
-
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.envelope'))
-            .fontSize(20)
-            .fontColor([Color.White])
-          Text('反馈')
-            .fontFamily(this.appFontFamily('反馈'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(Color.White)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .padding(HwSpace.lg)
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        this.mineCustomIconRow($r('app.media.ic_mine_feedback'), '反馈', () => {
           FeedbackLogService.recordOperation('UI', '进入反馈页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/FeedbackPage' });
         })
-
-        Divider()
-          .color('#24FFFFFF')
-          .margin({ left: HwSpace.lg, right: HwSpace.lg })
-
-        Row({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.info_circle'))
-            .fontSize(20)
-            .fontColor([Color.White])
-          Text('关于')
-            .fontFamily(this.appFontFamily('关于'))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontColor(Color.White)
-            .layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(16)
-            .fontColor([MijiaOverviewCardText])
-        }
-        .width('100%')
-        .padding(HwSpace.lg)
-        .hoverEffect(HoverEffect.Highlight)
-        .onClick(() => {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        this.mineCustomIconRow($r('app.media.ic_mine_about'), '关于', () => {
           FeedbackLogService.recordOperation('UI', '进入关于页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/AboutPage' });
         })
       }
       .width('100%')
-      .borderRadius(HwRadius.card)
+      .borderRadius(20)
       .backgroundColor(MijiaOverviewCard)
-      .border({ width: 1, color: '#24FFFFFF' })
       .clip(true)
+
+      Text('退出登录')
+        .fontSize(15)
+        .fontColor(HwColor.danger)
+        .textAlign(TextAlign.Center)
+        .width('100%')
+        .height(52)
+        .borderRadius(20)
+        .backgroundColor(MijiaOverviewCard)
+        .onClick(() => { this.showLogoutDialog(); })
 
       Blank()
         .height(this.isWideScreen ? 24 : BOTTOM_BAR_HEIGHT + BOTTOM_BAR_MARGIN + this.navigationBarHeight + 24)
@@ -3588,21 +3810,20 @@ struct HomePage {
       Column({ space: 6 }) {
         Text($$.title)
           .fontFamily(this.appFontFamily($$.title))
-          .fontWeight(this.appFontWeight())
           .fontSize(20)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Text($$.rangeText)
           .fontFamily(this.appFontFamily($$.rangeText))
           .fontWeight(this.appFontWeight())
           .fontSize(13)
-          .fontColor(MijiaOverviewCardText)
+          .fontColor(HwColor.textSecondary)
         if (this.infoShowMoreContent && $$.moreText.length > 0) {
           Text($$.moreText)
             .fontFamily(this.appFontFamily($$.moreText))
             .fontWeight(this.appFontWeight())
             .fontSize(13)
-            .fontColor(MijiaOverviewCardText)
+            .fontColor(HwColor.textSecondary)
         }
       }
       .width('100%')
@@ -4198,221 +4419,88 @@ struct HomePage {
 
   @Builder
   localSceneCard(scene: LocalScene) {
-    Row({ space: 12 }) {
-      SymbolGlyph($r('sys.symbol.house'))
-        .fontSize(20)
-        .fontColor([MijiaOverviewCardValue])
-      Column({ space: 4 }) {
-        Text(scene.name)
-          .fontFamily(this.appFontFamily(scene.name))
-          .fontWeight(this.appFontWeight())
-          .fontSize(15)
-          .fontColor(Color.White)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.sceneTimerText(scene))
-          .fontFamily(this.appFontFamily(this.sceneTimerText(scene)))
-          .fontWeight(this.appFontWeight())
-          .fontSize(12)
-          .fontColor(MijiaOverviewCardText)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      IconCircleButton({
-        symbol: $r('sys.symbol.trash'),
-        buttonSize: 32,
-        iconSize: 16,
-        tint: MijiaOverviewCardText,
-        onAction: () => {
-          this.confirmDeleteLocalScene(scene);
-        }
-      })
-      Row({ space: 4 }) {
-        Text('执行')
-          .fontFamily(this.appFontFamily('执行'))
-          .fontWeight(this.appFontWeight())
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor('#0E1B28')
-      }
-      .height(30)
-      .padding({ left: 16, right: 16 })
-      .borderRadius(15)
-      .backgroundColor(MijiaOverviewCardValue)
-      .alignItems(VerticalAlign.Center)
-      .justifyContent(FlexAlign.Center)
-      .onClick(() => {
+    HomeLocalSceneCard({
+      title: scene.name,
+      subtitle: this.sceneTimerText(scene),
+      titleFontFamily: this.appFontFamily(scene.name),
+      subtitleFontFamily: this.appFontFamily(this.sceneTimerText(scene)),
+      actionFontFamily: this.appFontFamily('执行'),
+      baseFontWeight: this.appFontWeight(),
+      isDarkMode: this.isDarkMode,
+      glassCardEnabled: this.glassCardEnabled,
+      immersiveLightEnabled: this.immersiveLightEnabled,
+      leftHandMode: this.smartHoldingEnabled && this.holdingHandSide === 'left',
+      onDelete: () => {
+        this.confirmDeleteLocalScene(scene);
+      },
+      onRun: () => {
         this.execLocalScene(scene);
-      })
-    }
-    .width('100%')
-    .padding(HwSpace.lg)
-    .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .stateStyles({ pressed: this.overviewCardPressedStyle })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ y: 12 })))
+      }
+    })
   }
 
   @Builder
   sceneCard(scene: XiaomiScene) {
-    Row({ space: 12 }) {
-      SymbolGlyph($r('sys.symbol.bolt'))
-        .fontSize(20)
-        .fontColor([MijiaOverviewCardValue])
-      Column({ space: 4 }) {
-        Text(scene.name)
-          .fontFamily(this.appFontFamily(scene.name))
-          .fontWeight(this.appFontWeight())
-          .fontSize(15)
-          .fontColor(Color.White)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.sceneTypeLabel(scene))
-          .fontFamily(this.appFontFamily(this.sceneTypeLabel(scene)))
-          .fontWeight(this.appFontWeight())
-          .fontSize(12)
-          .fontColor(MijiaOverviewCardText)
+    HomeCloudSceneCard({
+      title: scene.name,
+      subtitle: this.sceneTypeLabel(scene),
+      titleFontFamily: this.appFontFamily(scene.name),
+      subtitleFontFamily: this.appFontFamily(this.sceneTypeLabel(scene)),
+      actionFontFamily: this.appFontFamily('执行'),
+      baseFontWeight: this.appFontWeight(),
+      isDarkMode: this.isDarkMode,
+      glassCardEnabled: this.glassCardEnabled,
+      immersiveLightEnabled: this.immersiveLightEnabled,
+      leftHandMode: this.smartHoldingEnabled && this.holdingHandSide === 'left',
+      onRun: () => {
+        this.runSceneById(scene);
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      Row({ space: 4 }) {
-        Text('执行')
-          .fontFamily(this.appFontFamily('执行'))
-          .fontWeight(this.appFontWeight())
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor('#0E1B28')
-      }
-      .height(30)
-      .padding({ left: 16, right: 16 })
-      .borderRadius(15)
-      .backgroundColor(MijiaOverviewCardValue)
-      .alignItems(VerticalAlign.Center)
-      .justifyContent(FlexAlign.Center)
-    }
-    .width('100%')
-    .padding(HwSpace.lg)
-    .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .stateStyles({ pressed: this.overviewCardPressedStyle })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ y: 12 })))
-    .onClick(() => {
-      this.runSceneById(scene);
     })
   }
 
   @Builder
   cloudMessageCard(msg: MijiaMessageItem) {
-    Row({ space: 12 }) {
-      SymbolGlyph($r('sys.symbol.envelope'))
-        .fontSize(20)
-        .fontColor([this.isMessageUnread(msg.messageId) ? HwColor.primary : MijiaOverviewCardText])
-      Column({ space: 4 }) {
-        Row({ space: 8 }) {
-          Text(msg.title)
-            .fontFamily(this.appFontFamily(msg.title))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Blank()
-          if (this.isMessageUnread(msg.messageId)) {
-            Circle()
-              .width(8)
-              .height(8)
-              .fill(HwColor.primary)
-          }
-          Text(this.formatCloudMessageTime(msg.time))
-            .fontFamily(this.appFontFamily(this.formatCloudMessageTime(msg.time)))
-            .fontWeight(this.appFontWeight())
-            .fontSize(11)
-            .fontColor(MijiaOverviewCardText)
-            .maxLines(1)
+    HomeCloudMessageCard({
+      title: msg.title,
+      desc: msg.desc,
+      timeText: this.formatCloudMessageTime(msg.time),
+      unread: this.isMessageUnread(msg.messageId),
+      isDarkMode: this.isDarkMode,
+      glassCardEnabled: this.glassCardEnabled,
+      immersiveLightEnabled: this.immersiveLightEnabled,
+      titleFontFamily: this.appFontFamily(msg.title),
+      descFontFamily: this.appFontFamily(msg.desc),
+      timeFontFamily: this.appFontFamily(this.formatCloudMessageTime(msg.time)),
+      baseFontWeight: this.appFontWeight(),
+      onTap: () => {
+        Haptic.soft();
+        this.markMessageRead(msg.messageId);
+        const target = this.allVisibleDevices.find((device: XiaomiDevice): boolean => device.did === msg.did);
+        if (msg.did.length > 0 && target !== undefined) {
+          this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(msg.did));
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        if (msg.desc.length > 0) {
-          Text(msg.desc)
-            .fontFamily(this.appFontFamily(msg.desc))
-            .fontWeight(this.appFontWeight())
-            .fontSize(12)
-            .fontColor(MijiaOverviewCardText)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding(HwSpace.lg)
-    .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .alignItems(VerticalAlign.Top)
-    .onClick(() => {
-      Haptic.soft();
-      this.markMessageRead(msg.messageId);
-      const target = this.allVisibleDevices.find((device: XiaomiDevice): boolean => device.did === msg.did);
-      if (msg.did.length > 0 && target !== undefined && !this.isRouterDevice(target)) {
-        this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(msg.did));
       }
     })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ y: 12 })))
   }
 
   @Builder
   alertCard(alert: AlertItem) {
-    Row({ space: 12 }) {
-      SymbolGlyph(alert.level === 'warn'
-        ? $r('sys.symbol.exclamationmark_triangle_fill') : $r('sys.symbol.info_circle'))
-        .fontSize(20)
-        .fontColor([alert.level === 'warn' ? '#FFB340' : MijiaOverviewCardText])
-      Column({ space: 4 }) {
-        Row({ space: 8 }) {
-          Text(alert.title)
-            .fontFamily(this.appFontFamily(alert.title))
-            .fontWeight(this.appFontWeight())
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-          if (alert.roomName.length > 0) {
-            Text(alert.roomName)
-              .fontFamily(this.appFontFamily(alert.roomName))
-              .fontWeight(this.appFontWeight())
-              .fontSize(12)
-              .fontColor(MijiaOverviewCardText)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
+    HomeDeviceAlertCard({
+      title: alert.title,
+      roomName: alert.roomName,
+      detail: alert.detail,
+      isWarn: alert.level === 'warn',
+      isDarkMode: this.isDarkMode,
+      glassCardEnabled: this.glassCardEnabled,
+      immersiveLightEnabled: this.immersiveLightEnabled,
+      titleFontFamily: this.appFontFamily(alert.title),
+      roomFontFamily: this.appFontFamily(alert.roomName),
+      detailFontFamily: this.appFontFamily(alert.detail),
+      baseFontWeight: this.appFontWeight(),
+      onTap: () => {
+        if (alert.type !== 'offline') {
+          this.openDeviceFromSheet(alert.did);
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        Text(alert.detail)
-          .fontFamily(this.appFontFamily(alert.detail))
-          .fontWeight(this.appFontWeight())
-          .fontSize(12)
-          .fontColor(MijiaOverviewCardText)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding(HwSpace.lg)
-    .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .stateStyles({ pressed: this.overviewCardPressedStyle })
-    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ y: 12 })))
-    .onClick(() => {
-      if (alert.type !== 'offline') {
-        this.openDeviceFromSheet(alert.did);
       }
     })
   }
@@ -4422,22 +4510,20 @@ struct HomePage {
     Row({ space: 5 }) {
       Text(label)
         .fontFamily(this.appFontFamily(label))
-        .fontWeight(this.appFontWeight())
+        .fontWeight(this.sceneCategory === key ? FontWeight.Medium : FontWeight.Normal)
         .fontSize(14)
-        .fontColor(this.sceneCategory === key ? HwColor.primary : (this.isDarkMode ? Color.White : this.textPrimaryColor()))
+        .fontColor(this.sceneCategory === key ? HwColor.accentText : HwColor.textPrimary)
         .maxLines(1)
       Text(String(this.categoryCount(key)))
         .fontFamily(this.appFontFamily(String(this.categoryCount(key))))
-        .fontWeight(this.appFontWeight())
         .fontSize(11)
-        .fontColor(this.sceneCategory === key ? HwColor.primary : (this.isDarkMode ? Color.White : this.textPrimaryColor()))
-        .opacity(0.75)
+        .fontColor(this.sceneCategory === key ? HwColor.accentText : HwColor.textSecondary)
         .maxLines(1)
     }
-    .height(32)
-    .padding({ left: 14, right: 14 })
-    .borderRadius(16)
-    .backgroundColor(this.sceneCategory === key ? Color.White : (this.isDarkMode ? '#33FFFFFF' : '#14000000'))
+    .height(44)
+    .padding({ left: 16, right: 16 })
+    .borderRadius(22)
+    .backgroundColor(this.sceneCategory === key ? HwColor.accentFill : (this.isDarkMode ? '#1C232B' : '#FFFFFF'))
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.sceneCategory = key;
@@ -4449,58 +4535,72 @@ struct HomePage {
     Column({ space: 12 }) {
       Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 4))
 
-      Row({ space: 12 }) {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(18)
-          .fontColor([MijiaOverviewCardValue])
+      Row({ space: 14 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.ic_scene_create'))
+            .width(22)
+            .height(22)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(38)
+        .height(38)
+        .borderRadius(12)
+        .backgroundColor(HwColor.accentFill)
+
         Text('创建智能')
           .fontFamily(this.appFontFamily('创建智能'))
-          .fontWeight(this.appFontWeight())
+          .fontWeight(FontWeight.Medium)
           .fontSize(15)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .layoutWeight(1)
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([MijiaOverviewCardText])
+          .fontSize(15)
+          .fontColor([HwColor.textSecondary])
       }
       .width('100%')
-      .padding(HwSpace.lg)
-      .borderRadius(HwRadius.card)
+      .padding(16)
+      .borderRadius(20)
       .backgroundColor(MijiaOverviewCard)
-      .border({ width: 1, color: '#24FFFFFF' })
       .clip(true)
       .stateStyles({ pressed: this.overviewCardPressedStyle })
       .onClick(() => {
         this.openSceneCreatePage();
       })
 
-      Row({ space: 12 }) {
-        SymbolGlyph($r('sys.symbol.moon_fill'))
-          .fontSize(18)
-          .fontColor([MijiaOverviewCardValue])
+      Row({ space: 14 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.ic_scene_night'))
+            .width(22)
+            .height(22)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(38)
+        .height(38)
+        .borderRadius(12)
+        .backgroundColor(this.isDarkMode ? '#332914' : '#FEF3C7')
+
         Column({ space: 2 }) {
           Text(this.lightsOffing ? '正在关灯…' : '一键关灯')
             .fontFamily(this.appFontFamily(this.lightsOffing ? '正在关灯…' : '一键关灯'))
-            .fontWeight(this.appFontWeight())
+            .fontWeight(FontWeight.Medium)
             .fontSize(15)
-            .fontColor(Color.White)
+            .fontColor(HwColor.textPrimary)
           Text('关闭当前家庭所有在线灯光设备')
             .fontFamily(this.appFontFamily('关闭当前家庭所有在线灯光设备'))
             .fontWeight(this.appFontWeight())
             .fontSize(12)
-            .fontColor(MijiaOverviewCardText)
+            .fontColor(HwColor.textSecondary)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(16)
-          .fontColor([MijiaOverviewCardText])
+          .fontSize(15)
+          .fontColor([HwColor.textSecondary])
       }
       .width('100%')
-      .padding(HwSpace.lg)
-      .borderRadius(HwRadius.card)
+      .padding(16)
+      .borderRadius(20)
       .backgroundColor(MijiaOverviewCard)
-      .border({ width: 1, color: '#24FFFFFF' })
       .clip(true)
       .stateStyles({ pressed: this.overviewCardPressedStyle })
       .onClick(() => {
@@ -4529,9 +4629,11 @@ struct HomePage {
           }, (scene: LocalScene) => scene.sceneId)
         } else {
           Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(30)
-              .fontColor([this.textSecondaryColor()])
+            Image($r('app.media.ic_scene_create'))
+              .width(34)
+              .height(34)
+              .objectFit(ImageFit.Contain)
+              .opacity(0.85)
             Text('还没有本地智能')
               .fontFamily(this.appFontFamily('还没有本地智能'))
               .fontWeight(this.appFontWeight())
@@ -4585,9 +4687,11 @@ struct HomePage {
         if (!this.scenesLoading && this.scenesError.length === 0 &&
           this.scenesForCategory(this.sceneCategory).length === 0) {
           Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.bolt'))
-              .fontSize(30)
-              .fontColor([this.textSecondaryColor()])
+            Image($r('app.media.ic_scene_bolt'))
+              .width(34)
+              .height(34)
+              .objectFit(ImageFit.Contain)
+              .opacity(0.85)
             Text(this.sceneCategory === 'auto' ? '暂无自动化' : '暂无手动场景')
               .fontFamily(this.appFontFamily(this.sceneCategory === 'auto' ? '暂无自动化' : '暂无手动场景'))
               .fontWeight(this.appFontWeight())
@@ -4619,7 +4723,18 @@ struct HomePage {
     Column({ space: 12 }) {
       Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 4))
 
-      if (this.alertsLoading && this.alerts.length === 0 && this.cloudMessages.length === 0) {
+      if (this.cloudMessageError) {
+        Row({ space: 8 }) {
+          Text(this.cloudMessageError).fontSize(14).fontColor(HwColor.textPrimary).layoutWeight(1)
+          Button('重试').buttonStyle(ButtonStyleMode.TEXTUAL)
+            .onClick(() => { this.refreshCloudMessages(); })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 8 })
+        .backgroundColor(MijiaOverviewCard)
+        .borderRadius(HwRadius.card)
+      }
+      if ((this.alertsLoading || this.cloudMessageLoading) && this.alerts.length === 0 && this.cloudMessages.length === 0) {
         Row() {
           Row({ space: 6 }) {
             LoadingProgress()
@@ -4643,12 +4758,14 @@ struct HomePage {
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
       }
-      if (!this.alertsLoading && !this.cloudMessageLoading
+      if (!this.alertsLoading && !this.cloudMessageLoading && !this.cloudMessageError
         && this.alerts.length === 0 && this.cloudMessages.length === 0) {
         Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.bell'))
-            .fontSize(30)
-            .fontColor([this.textSecondaryColor()])
+          Image($r('app.media.ic_alert_bell'))
+            .width(34)
+            .height(34)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.85)
           Text('暂无提醒')
             .fontFamily(this.appFontFamily('暂无提醒'))
             .fontWeight(this.appFontWeight())
@@ -4666,9 +4783,10 @@ struct HomePage {
 
       if (this.cloudMessages.length > 0) {
         Row({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.envelope'))
-            .fontSize(16)
-            .fontColor([this.textPrimaryColor()])
+          Image($r('app.media.ic_alert_mail'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
           Text('云端消息')
             .fontFamily(this.appFontFamily('云端消息'))
             .fontWeight(this.appFontWeight())
@@ -4710,9 +4828,10 @@ struct HomePage {
 
       if (this.alerts.length > 0) {
         Row({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.bell_fill'))
-            .fontSize(16)
-            .fontColor([this.textPrimaryColor()])
+          Image($r('app.media.ic_alert_bell'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
           Text('设备提醒')
             .fontFamily(this.appFontFamily('设备提醒'))
             .fontWeight(this.appFontWeight())
@@ -4796,12 +4915,24 @@ struct HomePage {
   @Builder
   homePane() {
     Stack({ alignContent: Alignment.Top }) {
+      if (this.wallpaperImage.length === 0) {
+        Column()
+          .width('100%')
+          .height('100%')
+          .linearGradient({
+            angle: 180,
+            colors: this.isDarkMode
+              ? [['#0E1E30', 0.0], ['#14283F', 0.42], ['#11161C', 1.0]]
+              : [['#376E9D', 0.0], ['#9AC6E5', 0.27], ['#E5F0F8', 0.55], ['#F5F7FA', 1.0]]
+          })
+      }
+
       Column() {
         if (!this.isWearable) {
           if (this.isWideScreen) {
             Blank().height(56 + this.statusBarHeight)
           } else {
-            Blank().height(this.statusBarHeight + 96)
+            Blank().height(this.statusBarHeight + (this.roomChips.length > 1 ? 104 : 62))
           }
         }
         Refresh({ refreshing: $$this.homeRefreshing, offset: 48, builder: this.homeRefreshHeader() }) {
@@ -5070,95 +5201,103 @@ struct HomePage {
     }
   }
 
+  @Builder
+  tabContent() {
+    if (this.isWideScreen) {
+      HdsTabs({
+        controller: this.tabsController,
+        index: this.activeTab
+      }) {
+        TabContent() { this.homePane() }.tabBar(this.tabItem(0))
+        TabContent() { this.smartPane() }.tabBar(this.tabItem(1))
+        TabContent() { this.alertPane() }.tabBar(this.tabItem(2))
+        TabContent() { this.minePane() }.tabBar(this.tabItem(3))
+      }
+      .width('100%')
+      .height('100%')
+      .barPosition(BarPosition.Start)
+      .vertical(true)
+      .barWidth(this.sideBarWidth)
+      .barHeight('100%')
+      .barOverlap(false)
+      .scrollable(false)
+      .animationDuration(this.homeSmoothSwitch ? 300 : 0)
+      .onSelected((index: number) => {
+        this.onTabSelected(index);
+      })
+
+      Stack({ alignContent: Alignment.Center }) {
+        Column()
+          .width(1)
+          .height('100%')
+          .backgroundColor('#14000000')
+      }
+      .width(12)
+      .height('100%')
+      .position({ x: this.sideBarWidth - 6, y: 0 })
+      .backgroundColor(this.dragHovered ? '#0A000000' : Color.Transparent)
+      .onHover((isHover: boolean) => {
+        this.dragHovered = isHover;
+      })
+      .gesture(
+        PanGesture({ fingers: 1, direction: PanDirection.Horizontal })
+          .onActionStart(() => {
+            this.dragStartWidth = this.sideBarWidth;
+          })
+          .onActionUpdate((event: GestureEvent) => {
+            const maxWidth: number = Math.min(this.screenWidthVp * 0.4, SIDE_BAR_WIDTH_MAX);
+            this.sideBarWidth = Math.max(SIDE_BAR_WIDTH_MIN,
+              Math.min(this.dragStartWidth + event.offsetX, maxWidth));
+          })
+      )
+    } else if (this.isWearable) {
+      this.wearableContent()
+    } else {
+      HdsTabs({
+        controller: this.tabsController,
+        index: this.activeTab
+      }) {
+        TabContent() { this.homePane() }.tabBar(this.tabBarStyle(0))
+        TabContent() { this.smartPane() }.tabBar(this.tabBarStyle(1))
+        TabContent() { this.alertPane() }.tabBar(this.tabBarStyle(2))
+        TabContent() { this.minePane() }.tabBar(this.tabBarStyle(3))
+      }
+      .width('100%')
+      .height('100%')
+      .barPosition(BarPosition.End)
+      .vertical(false)
+      .barOverlap(true)
+      .scrollable(false)
+      .animationDuration(this.homeSmoothSwitch ? 300 : 0)
+      .onSelected((index: number) => {
+        this.onTabSelected(index);
+      })
+      .barFloatingStyle({
+        barBottomMargin: this.navigationBarHeight,
+        barSideMargin: 0,
+        gradientMask: {
+          maskColor: '#00000000',
+          maskHeight: 0
+        },
+        lightColor: Color.White,
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+        }
+      })
+    }
+  }
+
   build() {
     Column() {
       HdsNavigation(this.pageInfos) {
       Stack({ alignContent: Alignment.TopStart }) {
         AppBackground()
 
-        if (this.isWideScreen) {
-          HdsTabs({
-            controller: this.tabsController,
-            index: this.activeTab
-          }) {
-            TabContent() { this.homePane() }.tabBar(this.tabItem(0))
-            TabContent() { this.smartPane() }.tabBar(this.tabItem(1))
-            TabContent() { this.alertPane() }.tabBar(this.tabItem(2))
-            TabContent() { this.minePane() }.tabBar(this.tabItem(3))
-          }
-          .width('100%')
-          .height('100%')
-          .barPosition(BarPosition.Start)
-          .vertical(true)
-          .barWidth(this.sideBarWidth)
-          .barHeight('100%')
-          .barOverlap(false)
-          .scrollable(false)
-          .animationDuration(this.homeSmoothSwitch ? 300 : 0)
-          .onSelected((index: number) => {
-            this.onTabSelected(index);
-          })
-
-          Stack({ alignContent: Alignment.Center }) {
-            Column()
-              .width(1)
-              .height('100%')
-              .backgroundColor('#14000000')
-          }
-          .width(12)
-          .height('100%')
-          .position({ x: this.sideBarWidth - 6, y: 0 })
-          .backgroundColor(this.dragHovered ? '#0A000000' : Color.Transparent)
-          .onHover((isHover: boolean) => {
-            this.dragHovered = isHover;
-          })
-          .gesture(
-            PanGesture({ fingers: 1, direction: PanDirection.Horizontal })
-              .onActionStart(() => {
-                this.dragStartWidth = this.sideBarWidth;
-              })
-              .onActionUpdate((event: GestureEvent) => {
-                const maxWidth: number = Math.min(this.screenWidthVp * 0.4, SIDE_BAR_WIDTH_MAX);
-                this.sideBarWidth = Math.max(SIDE_BAR_WIDTH_MIN,
-                  Math.min(this.dragStartWidth + event.offsetX, maxWidth));
-              })
-          )
-        } else if (this.isWearable) {
-          this.wearableContent()
-        } else {
-          HdsTabs({
-            controller: this.tabsController,
-            index: this.activeTab
-          }) {
-            TabContent() { this.homePane() }.tabBar(this.tabBarStyle(0))
-            TabContent() { this.smartPane() }.tabBar(this.tabBarStyle(1))
-            TabContent() { this.alertPane() }.tabBar(this.tabBarStyle(2))
-            TabContent() { this.minePane() }.tabBar(this.tabBarStyle(3))
-          }
-          .width('100%')
-          .height('100%')
-          .barPosition(BarPosition.End)
-          .vertical(false)
-          .barOverlap(true)
-          .scrollable(false)
-          .animationDuration(this.homeSmoothSwitch ? 300 : 0)
-          .onSelected((index: number) => {
-            this.onTabSelected(index);
-          })
-          .barFloatingStyle({
-            barBottomMargin: this.navigationBarHeight,
-            barSideMargin: 0,
-            gradientMask: {
-              maskColor: '#00000000',
-              maskHeight: 0
-            },
-            lightColor: Color.White,
-            systemMaterialEffect: {
-              materialType: hdsMaterial.MaterialType.IMMERSIVE,
-              materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-            }
-          })
-        }
+        // 切换主题时重建缓存的标签页，刷新非响应式色板和系统材质。
+        ForEach([this.isDarkMode], (dark: boolean) => {
+          this.tabContent()
+        }, (dark: boolean) => String(dark))
       }
       .width('100%')
       .height('100%')

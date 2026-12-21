@@ -82,17 +82,20 @@ export class AppSettingsStore {
 
   static setBoolean(key: string, value: boolean): void {
     AppSettingsStore.store().putSync(key, value);
-    AppSettingsStore.store().flushSync();
+    AppSettingsStore.store().flush().catch((): void => {
+    });
   }
 
   static setString(key: string, value: string): void {
     AppSettingsStore.store().putSync(key, value);
-    AppSettingsStore.store().flushSync();
+    AppSettingsStore.store().flush().catch((): void => {
+    });
   }
 
   static setNumber(key: string, value: number): void {
     AppSettingsStore.store().putSync(key, value);
-    AppSettingsStore.store().flushSync();
+    AppSettingsStore.store().flush().catch((): void => {
+    });
   }
 
   static setStringArray(key: string, value: string[]): void {
@@ -101,6 +104,7 @@ export class AppSettingsStore {
 
   static delete(key: string): void {
     AppSettingsStore.store().deleteSync(key);
-    AppSettingsStore.store().flushSync();
+    AppSettingsStore.store().flush().catch((): void => {
+    });
   }
 }

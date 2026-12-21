@@ -12,6 +12,7 @@
     "pages/FeedbackPage",
     "pages/BackgroundCropPage",
     "pages/FontManagePage",
-    "pages/SceneCreatePage"
+    "pages/SceneCreatePage",
+    "pages/WidgetManagePage"
   ]
 }

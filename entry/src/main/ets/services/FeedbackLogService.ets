@@ -325,7 +325,7 @@ export class FeedbackLogService {
     } catch (err) {
     }
     const lines: string[] = [];
-    lines.push('================ 鸿米家完整日志 ================');
+    lines.push('================ 智居（MiHome Harmony）完整日志 ================');
     lines.push(`版本: ${versionName} (${versionCode})`);
     lines.push(`设备: ${deviceInfo.manufacture} ${deviceInfo.marketName} ${deviceInfo.hardwareModel}`);
     lines.push(`系统: ${deviceInfo.osFullName}`);

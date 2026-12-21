@@ -80,9 +80,9 @@ export class XiaomiOAuthSession {
       return false;
     }
     try {
-      const parsed = new url.URL(uri);
-      const code = parsed.searchParams.get('code');
-      const state = parsed.searchParams.get('state');
+      const parsed = url.URL.parseURL(uri);
+      const code = parsed.params.get('code');
+      const state = parsed.params.get('state');
       if (code === null || state === null) {
         this.fail(new XiaomiAuthError(XiaomiErrorCode.AUTH_INVALID_PARAMETER, 'missing code or state'));
         return true;

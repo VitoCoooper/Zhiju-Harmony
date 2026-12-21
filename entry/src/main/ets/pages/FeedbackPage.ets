@@ -126,14 +126,15 @@ struct FeedbackPage {
   modeStatusCard() {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
-        SymbolGlyph($r('sys.symbol.record_circle'))
-          .fontSize(20)
-          .fontColor([MijiaOverviewCardValue])
+        Image($r('app.media.ic_feedback_record'))
+          .width(22)
+          .height(22)
+          .objectFit(ImageFit.Contain)
         Text('完整日志模式已开启')
           .fontFamily(this.appFontFamily('完整日志模式已开启'))
           .fontWeight(this.appFontWeight())
           .fontSize(15)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .layoutWeight(1)
         Text(`${this.recordCount} 条`)
           .fontFamily(this.appFontFamily(`${this.recordCount} 条`))
@@ -264,7 +265,7 @@ struct FeedbackPage {
                     .fontFamily(this.appFontFamily('完整日志模式'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                     .width('100%')
                   Text('开启后，应用将为所有操作收集完整日志；回到本页点击“生成日志文件”即可结束收集并导出。')
                     .fontFamily(this.appFontFamily('开启后，应用将为所有操作收集完整日志；回到本页点击“生成日志文件”即可结束收集并导出。'))
@@ -294,19 +295,19 @@ struct FeedbackPage {
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
             .clip(true)
 
             Column({ space: 12 }) {
               Row({ space: 10 }) {
-                SymbolGlyph($r('sys.symbol.doc_text'))
-                  .fontSize(20)
-                  .fontColor([Color.White])
+                Image($r('app.media.ic_feedback_log'))
+                  .width(22)
+                  .height(22)
+                  .objectFit(ImageFit.Contain)
                 Text('生成日志文件')
                   .fontFamily(this.appFontFamily('生成日志文件'))
                   .fontWeight(this.appFontWeight())
                   .fontSize(15)
-                  .fontColor(Color.White)
+                  .fontColor(HwColor.textPrimary)
                   .layoutWeight(1)
               }
               .width('100%')
@@ -358,18 +359,18 @@ struct FeedbackPage {
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
             .clip(true)
 
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.book'))
-                .fontSize(20)
-                .fontColor([Color.White])
+              Image($r('app.media.ic_feedback_guide'))
+                .width(22)
+                .height(22)
+                .objectFit(ImageFit.Contain)
               Text('反馈教程')
                 .fontFamily(this.appFontFamily('反馈教程'))
                 .fontWeight(this.appFontWeight())
                 .fontSize(15)
-                .fontColor(Color.White)
+                .fontColor(HwColor.textPrimary)
                 .layoutWeight(1)
               SymbolGlyph($r('sys.symbol.chevron_right'))
                 .fontSize(16)
@@ -379,7 +380,6 @@ struct FeedbackPage {
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
             .clip(true)
             .onClick(() => {
               this.showTutorialSheet = true;
@@ -400,7 +400,6 @@ struct FeedbackPage {
           symbol: $r('sys.symbol.chevron_left'),
           buttonSize: 40,
           iconSize: 20,
-          tint: '#FFFFFF',
           onAction: () => {
             this.goBack();
           }
@@ -411,17 +410,13 @@ struct FeedbackPage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
       }
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')

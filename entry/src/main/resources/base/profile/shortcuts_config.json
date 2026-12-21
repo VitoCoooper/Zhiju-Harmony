@@ -1,0 +1,30 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "shortcut_lights_off",
+      "label": "$string:shortcut_lights_off_label",
+      "icon": "$media:home_mark",
+      "wants": [
+        {
+          "bundleName": "com.vitocoooper.zhiju",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "uri": "zhiju://lights-off"
+        }
+      ]
+    },
+    {
+      "shortcutId": "shortcut_smart_scenes",
+      "label": "$string:shortcut_smart_label",
+      "icon": "$media:home_mark",
+      "wants": [
+        {
+          "bundleName": "com.vitocoooper.zhiju",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "uri": "zhiju://smart"
+        }
+      ]
+    }
+  ]
+}

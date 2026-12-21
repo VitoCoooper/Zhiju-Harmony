@@ -20,6 +20,7 @@
  */
 
 import { common } from '@kit.AbilityKit';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
@@ -42,21 +43,7 @@ struct BackupRestorePage {
   @State busy: boolean = false;
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
 
   private appFontWeight(): number {
@@ -100,7 +87,7 @@ struct BackupRestorePage {
     if (this.busy) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.busy = true;
     this.message = '';
     try {
@@ -122,7 +109,7 @@ struct BackupRestorePage {
     if (this.busy) {
       return;
     }
-    const context = getContext(this) as common.UIAbilityContext;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.busy = true;
     this.message = '';
     try {
@@ -201,7 +188,7 @@ struct BackupRestorePage {
                     .fontFamily(this.appFontFamily('导出配置文件'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('将设置打包为压缩包导出，可选择包含背景与字体')
                     .fontFamily(this.appFontFamily('将设置打包为压缩包导出，可选择包含背景与字体'))
                     .fontWeight(this.appFontWeight())
@@ -218,7 +205,6 @@ struct BackupRestorePage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .onClick(() => {
                 this.exportConfig();
@@ -230,7 +216,7 @@ struct BackupRestorePage {
                     .fontFamily(this.appFontFamily('恢复配置文件'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('从压缩包或配置文件恢复设置与资源，设备信息不符时会提示确认')
                     .fontFamily(this.appFontFamily('从压缩包或配置文件恢复设置与资源，设备信息不符时会提示确认'))
                     .fontWeight(this.appFontWeight())
@@ -247,7 +233,6 @@ struct BackupRestorePage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .onClick(() => {
                 this.restoreConfig();
@@ -293,7 +278,6 @@ struct BackupRestorePage {
           symbol: $r('sys.symbol.chevron_left'),
           buttonSize: 40,
           iconSize: 20,
-          tint: '#FFFFFF',
           onAction: () => {
             this.getUIContext().getRouter().back();
           }
@@ -304,17 +288,13 @@ struct BackupRestorePage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
       }
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')

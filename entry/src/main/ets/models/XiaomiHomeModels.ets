@@ -77,6 +77,26 @@ export interface XiaomiDevice {
   subDevices: Record<string, XiaomiDevice>;
 }
 
+// 优先认设备类型，避免“一键关灯”关闭名称中带灯的鱼缸、风扇等整机。
+// 设备上报的地址只能是规范的内网 IPv4，禁止拼入端口、路径或外部主机。
+export function routerAddress(ip: string): string {
+  const parts = ip.split('.');
+  if (parts.length !== 4 || parts.some((n: string) => !/^(0|[1-9]\d{0,2})$/.test(n) || Number(n) > 255)) {
+    return '';
+  }
+  const second = Number(parts[1]);
+  return parts[0] === '10' || (parts[0] === '172' && second >= 16 && second <= 31) ||
+    (parts[0] === '192' && second === 168) ? ip : '';
+}
+
+export function isLightDevice(device: XiaomiDevice): boolean {
+  const parts = device.urn.split(':');
+  if (parts[2] === 'device' && parts[3]) {
+    return ['light', 'lamp', 'ceiling-light', 'night-light', 'ambient-light', 'bulb'].includes(parts[3]);
+  }
+  return /\.(light|lamp|bulb|ceiling)\./i.test(device.model);
+}
+
 export interface InfoExcludeOption {
   did: string;
   name: string;

@@ -31,7 +31,7 @@ const MIJIA_SPEC_BASE_URL = 'https://home.miot-spec.com/spec/';
 export class MijiaSpecClient {
   async getByModel(model: string): Promise<MIoTSpecInstance> {
     const encodedModel = encodeURIComponent(model);
-    const response = await XiaomiHttpClient.get(`${MIJIA_SPEC_BASE_URL}${encodedModel}`);
+    const response = await XiaomiHttpClient.get(MIJIA_SPEC_BASE_URL + encodedModel, { timeoutMs: 8000 });
     if (response.status !== 200) {
       throw new MIoTParseError(`mijia spec status ${response.status}`);
     }

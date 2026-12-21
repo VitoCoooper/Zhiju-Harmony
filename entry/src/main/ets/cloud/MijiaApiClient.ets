@@ -23,7 +23,7 @@ import {
   asNumber,
   asString
 } from '../models/XiaomiAuthInfo';
-import { XiaomiAuthError, XiaomiCloudError, XiaomiErrorCode } from '../models/XiaomiErrors';
+import { XiaomiAuthError, XiaomiCloudError, XiaomiErrorCode, XiaomiNetworkError } from '../models/XiaomiErrors';
 import {
   parseXiaomiDevice,
   parseXiaomiHome,
@@ -44,7 +44,7 @@ import {
   mijiaParamsToForm
 } from '../utils/MijiaCrypto';
 import { util } from '@kit.ArkTS';
-import { calcGroupId } from '../utils/CryptoUtils';
+import { calcGroupId, sha1Hex } from '../utils/CryptoUtils';
 import { Logger } from '../utils/Logger';
 
 export interface MijiaAuthData {
@@ -57,6 +57,21 @@ export interface MijiaAuthData {
   passO: string;
   userAgent: string;
   locale: string;
+}
+
+const RETRYABLE_READ_URIS: string[] = [
+  '/v2/homeroom/gethome_merged',
+  '/v2/home/home_device_list',
+  '/v2/device/deviceinfo',
+  '/miotspec/prop/get',
+  '/appgateway/miot/appsceneservice/AppSceneService/GetSimpleSceneList',
+  '/v2/user/statistics',
+  '/v2/message/v2/typelist',
+  '/v2/home/standard_consumable_items'
+];
+
+export function isRetryableReadUri(uri: string): boolean {
+  return RETRYABLE_READ_URIS.indexOf(uri) >= 0;
 }
 
 export class MijiaApiClient {
@@ -72,6 +87,31 @@ export class MijiaApiClient {
   }
 
   async request(uri: string, data: Object): Promise<Record<string, Object>> {
+    return (await this.executeWithReadRetry(uri, data)) as Record<string, Object>;
+  }
+
+  async requestResult(uri: string, data: Object): Promise<Object> {
+    return this.executeWithReadRetry(uri, data);
+  }
+
+  private async executeWithReadRetry(uri: string, data: Object): Promise<Object> {
+    const canRetry = isRetryableReadUri(uri);
+    const maxAttempts = canRetry ? 2 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this.sendEncryptedPost(uri, data);
+      } catch (err) {
+        if (attempt >= maxAttempts || !this.isTransientNetworkError(err)) {
+          throw err instanceof Error ? err : new Error(String(err));
+        }
+        Logger.warn('transient read error on %{public}s, retrying once', uri);
+        await this.delayMs(350);
+      }
+    }
+    throw new Error('request failed');
+  }
+
+  private async sendEncryptedPost(uri: string, data: Object): Promise<Object> {
     const nonce = genMijiaNonce();
     const signedNonce = getSignedMijiaNonce(this.auth.ssecurity, nonce);
     const params = generateMijiaEncParams(
@@ -93,31 +133,25 @@ export class MijiaApiClient {
         401
       );
     }
-    return this.parseResponse(response, this.auth.ssecurity, nonce) as Record<string, Object>;
-  }
-
-  async requestResult(uri: string, data: Object): Promise<Object> {
-    const nonce = genMijiaNonce();
-    const signedNonce = getSignedMijiaNonce(this.auth.ssecurity, nonce);
-    const params = generateMijiaEncParams(
-      uri,
-      'POST',
-      signedNonce,
-      nonce,
-      [{ key: 'data', value: JSON.stringify(data) }],
-      this.auth.ssecurity
-    );
-    const response = await XiaomiHttpClient.postForm(`${this.baseUrl}${uri}`, mijiaParamsToForm(params), {
-      headers: this.requestHeaders()
-    });
-    if (response.status === 401) {
-      throw new XiaomiAuthError(
-        XiaomiErrorCode.AUTH_TOKEN_EXPIRED,
-        '登录状态已失效，请重新扫码登录',
-        401
-      );
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      throw new XiaomiNetworkError(`HTTP ${response.status}`);
     }
     return this.parseResponse(response, this.auth.ssecurity, nonce);
+  }
+
+  private isTransientNetworkError(err: Object): boolean {
+    if (err instanceof XiaomiAuthError) {
+      return false;
+    }
+    return err instanceof XiaomiNetworkError;
+  }
+
+  private delayMs(ms: number): Promise<void> {
+    return new Promise<void>((resolve: () => void) => {
+      setTimeout((): void => {
+        resolve();
+      }, ms);
+    });
   }
 
   async getStatistics(
@@ -192,6 +226,10 @@ export class MijiaApiClient {
         homes.push(allHomes[i]);
       }
     }
+    return this.getDevicesForHomes(homes);
+  }
+
+  async getDevicesForHomes(homes: XiaomiHome[]): Promise<Record<string, XiaomiDevice>> {
     const result: Record<string, XiaomiDevice> = {};
     for (let i = 0; i < homes.length; i++) {
       const home = homes[i];
@@ -311,18 +349,16 @@ export class MijiaApiClient {
       if (!(group instanceof Object) || group instanceof Array) {
         continue;
       }
-      const listRaw = (group as Record<string, Object>)['list'];
-      if (!(listRaw instanceof Array)) {
-        continue;
-      }
+      const nested = (group as Record<string, Object>)['list'];
+      const listRaw: Object[] = nested instanceof Array ? nested as Object[] : [group];
       for (let j = 0; j < listRaw.length; j++) {
         const raw: Object = listRaw[j];
         if (!(raw instanceof Object) || raw instanceof Array) {
           continue;
         }
         const entry = raw as Record<string, Object>;
-        let title = '';
-        let desc = '';
+        let title = asString(entry['title']);
+        let desc = asString(entry['desc']);
         const contentRaw = entry['content'];
         let contentObj: Record<string, Object> | null = null;
         if (typeof contentRaw === 'string') {
@@ -338,9 +374,8 @@ export class MijiaApiClient {
           contentObj = contentRaw as Record<string, Object>;
         }
         if (contentObj !== null) {
-          title = asString(contentObj['title']);
-          desc = asString(contentObj['desc']).length > 0
-            ? asString(contentObj['desc']) : asString(contentObj['content']);
+          title = asString(contentObj['title']) || title;
+          desc = asString(contentObj['desc']) || asString(contentObj['content']) || desc;
         }
         const dataRaw = entry['data'];
         if (title.length === 0 && typeof dataRaw === 'string') {
@@ -363,7 +398,8 @@ export class MijiaApiClient {
           continue;
         }
         items.push({
-          messageId: asString(entry['id']),
+          messageId: asString(entry['id'] ?? entry['message_id']) ||
+            sha1Hex(`${homeId}.${time}.${asString(entry['did'])}.${title}.${desc}`),
           title: title.length > 0 ? title : desc,
           desc: title.length > 0 ? desc : '',
           time: time,

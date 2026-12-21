@@ -40,11 +40,13 @@ export class JsonCache {
 
   set(key: string, json: string): void {
     this.prefs.putSync(key, json);
-    this.prefs.flushSync();
+    this.prefs.flush().catch((): void => {
+    });
   }
 
   delete(key: string): void {
     this.prefs.deleteSync(key);
-    this.prefs.flushSync();
+    this.prefs.flush().catch((): void => {
+    });
   }
 }

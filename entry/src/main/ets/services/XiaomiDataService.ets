@@ -20,10 +20,10 @@
  */
 
 import { common } from '@kit.AbilityKit';
-import { MIoTSpecInstance, parseMIoTSpecInstance } from '../models/MIotSpecModels';
+import { MIoTSpecInstance } from '../models/MIotSpecModels';
 import { Logger } from '../utils/Logger';
 import { XiaomiAuthError, XiaomiErrorCode } from '../models/XiaomiErrors';
-import { XiaomiDevice, XiaomiHome, XiaomiScene, XiaomiUser } from '../models/XiaomiHomeModels';
+import { ALL_HOMES_ID, XiaomiDevice, XiaomiHome, XiaomiScene, XiaomiUser } from '../models/XiaomiHomeModels';
 import { MIoTSpecParser } from '../miot/MIoTSpecParser';
 import { SecureAuthStorage } from '../storage/SecureAuthStorage';
 import { DeviceController } from '../controllers/DeviceController';
@@ -39,6 +39,7 @@ import { MijiaDeviceTransport } from '../controllers/MijiaDeviceTransport';
 import { MijiaSpecClient } from '../miot/MijiaSpecClient';
 import { LanDeviceTransport } from '../lan/LanDeviceTransport';
 import { LanDeviceSession } from '../models/LanDeviceSession';
+import { WidgetSyncService } from './WidgetSyncService';
 
 export class XiaomiDataService {
   private mijiaAuth: MijiaAuthData | null = null;
@@ -116,33 +117,47 @@ export class XiaomiDataService {
 
   async getDeviceSpecForDevice(device: XiaomiDevice): Promise<MIoTSpecInstance> {
     await this.ensureReady();
-    if (device.urn.length > 0) {
-      return this.specParser.parse(device.urn);
-    }
-    return this.mijiaSpecClient.getByModel(device.model);
-  }
-
-  /**
-   * 详情页专用：磁盘缓存优先的 spec 获取。
-   * spec 定义极少变化，首次联网拉取成功后落盘，之后渲染不再依赖网络——
-   * 避免 miot-spec.org 抖动时设备详情页整页空白。
-   */
-  async getDeviceSpecForDeviceCached(device: XiaomiDevice, context: common.UIAbilityContext): Promise<MIoTSpecInstance> {
-    await this.ensureReady();
-    const jsonCache = new JsonCache(context);
-    const cacheKey = device.urn.length > 0 ? device.urn : `model:${device.model}`;
-    const prefix = 'miot_spec_v1_';
-    const cachedRaw = jsonCache.get(`${prefix}${cacheKey}`);
-    if (cachedRaw.length > 0) {
+    const urn = device.urn.trim();
+    if (urn.length > 0) {
       try {
-        return parseMIoTSpecInstance(JSON.parse(cachedRaw) as Record<string, Object>);
+        return await this.specParser.parse(urn);
       } catch (err) {
-        Logger.warn('invalid cached spec, %{public}s', cacheKey);
+        if (!device.model) {
+          throw err instanceof Error ? err : new Error('获取设备规格失败');
+        }
       }
     }
-    const spec = await this.getDeviceSpecForDevice(device);
-    jsonCache.set(`${prefix}${cacheKey}`, JSON.stringify(spec));
+    if (!device.model) {
+      throw new Error('缺少设备型号，无法获取控制功能');
+    }
+    const spec = await this.mijiaSpecClient.getByModel(device.model);
+    // 仅接受相同版本，避免把其他固件的属性编号用于当前设备。
+    if (!spec.services.length || (urn && spec.urn !== urn)) {
+      throw new Error('未找到匹配的设备规格');
+    }
     return spec;
+  }
+
+  async getDeviceSpecForDeviceCached(device: XiaomiDevice, context: common.UIAbilityContext): Promise<MIoTSpecInstance> {
+    await this.ensureReady();
+    const repository = new XiaomiSpecRepository(this.specParser, new JsonCache(context));
+    const key = device.urn.trim() || 'model:' + device.model;
+    const cached = repository.readCache(key);
+    if (cached !== null) {
+      return cached;
+    }
+    try {
+      const spec = await this.getDeviceSpecForDevice(device);
+      repository.save(key, spec);
+      return spec;
+    } catch (err) {
+      // 旧的型号页缓存没有动作参数，不能用于下发指令。
+      const legacy = device.urn ? repository.readCache(key, true) : null;
+      if (legacy !== null) {
+        return legacy;
+      }
+      throw err instanceof Error ? err : new Error('获取设备规格失败');
+    }
   }
 
   async getDeviceSpecCached(
@@ -161,7 +176,9 @@ export class XiaomiDataService {
   ): Promise<XiaomiHomeSnapshot> {
     await this.ensureReady();
     const repository = new XiaomiHomeRepository(this.mijiaClient!, new JsonCache(context));
-    return repository.loadSnapshot(forceRefresh);
+    const snapshot = await repository.loadSnapshot(forceRefresh);
+    WidgetSyncService.refreshAllWidgets(context);
+    return snapshot;
   }
 
   async getDeviceController(device?: XiaomiDevice): Promise<DeviceController> {
@@ -190,7 +207,8 @@ export class XiaomiDataService {
         lanTransport.connect(session);
       }
       this.lanSessionSignatures.set(device.did, signature);
-      return new DeviceController(cloudTransport, this.eventBus, lanTransport);
+      const preferLan = AppStorage.get<boolean>('preferLanControl') === true;
+      return new DeviceController(cloudTransport, this.eventBus, lanTransport, undefined, preferLan);
     }
     return new DeviceController(cloudTransport, this.eventBus);
   }
@@ -214,13 +232,36 @@ export class XiaomiDataService {
 
   async getCloudMessageList(homeId: string): Promise<MijiaMessageItem[]> {
     await this.ensureReady();
-    return this.mijiaClient!.getMessageList(homeId);
+    const client = this.mijiaClient!;
+    if (homeId !== ALL_HOMES_ID) {
+      return client.getMessageList(homeId);
+    }
+    const homes = await client.getHomes();
+    const groups = await Promise.all(homes.map((home: XiaomiHome) => client.getMessageList(home.homeId)));
+    const messages = new Map<string, MijiaMessageItem>();
+    for (const group of groups) {
+      for (const item of group) {
+        messages.set(item.messageId, item);
+      }
+    }
+    return Array.from(messages.values()).sort((a: MijiaMessageItem, b: MijiaMessageItem) => b.time - a.time);
   }
 
   async getConsumableItems(homeId: string): Promise<MijiaConsumableItem[]> {
     await this.ensureReady();
-    const ownerUid = await this.mijiaClient!.getHomeOwner(homeId);
-    return this.mijiaClient!.getConsumableItems(homeId, ownerUid);
+    const client = this.mijiaClient!;
+    if (homeId !== ALL_HOMES_ID) {
+      return client.getConsumableItems(homeId, await client.getHomeOwner(homeId));
+    }
+    const homes = await client.getHomes();
+    const groups = await Promise.all(homes.map((home: XiaomiHome) => client.getConsumableItems(home.homeId, home.uid)));
+    const devices = new Map<string, MijiaConsumableItem>();
+    for (const group of groups) {
+      for (const item of group) {
+        devices.set(item.did, item);
+      }
+    }
+    return Array.from(devices.values());
   }
 
   getEventBus(): DeviceEventBus {

@@ -99,3 +99,16 @@ export class XiaomiStorageError extends XiaomiError {
     this.name = 'XiaomiStorageError';
   }
 }
+
+export function userMessage(err: Error, fallback: string): string {
+  if (err instanceof XiaomiNetworkError || err instanceof LanConnectionError) {
+    return '网络连接失败，请检查网络后重试';
+  }
+  if (err instanceof XiaomiTokenExpiredError || (err instanceof XiaomiError && err.status === 401)) {
+    return '登录已过期，请重新扫码登录';
+  }
+  if (err instanceof XiaomiDeviceOfflineError) {
+    return '设备离线，请检查电源和网络';
+  }
+  return err instanceof Error && /[\u4e00-\u9fff]/.test(err.message) ? err.message : fallback;
+}

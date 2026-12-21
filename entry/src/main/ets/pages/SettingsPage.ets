@@ -19,13 +19,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { router } from '@kit.ArkUI';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, applyAppTheme } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
+import { holdingHandService } from '../services/HoldingHandService';
+import { HarmonyShareService } from '../services/HarmonyShareService';
 
 @Entry
 @Component
@@ -36,21 +39,7 @@ struct SettingsPage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -68,6 +57,10 @@ struct SettingsPage {
   @State isWideScreen: boolean = false;
   @StorageLink('hideOfflineDevices') hideOfflineDevices: boolean = false;
   @StorageLink('showOverviewCards') showOverviewCards: boolean = true;
+  @StorageLink('preferLanControl') preferLanControl: boolean = false;
+  @StorageLink('smartHoldingEnabled') smartHoldingEnabled: boolean = true;
+  @StorageLink('harmonyShareEnabled') harmonyShareEnabled: boolean = true;
+  @StorageProp('holdingHandStatusText') holdingHandStatusText: string = '自动识别中';
   @StorageLink('dualColumnMode') dualColumnMode: boolean = false;
   @StorageLink('autoMultiColumn') autoMultiColumn: boolean = false;
   @StorageLink('homeSmoothSwitch') homeSmoothSwitch: boolean = false;
@@ -120,6 +113,9 @@ struct SettingsPage {
     AppSettingsStore.delete('homeSmoothSwitch');
     AppSettingsStore.delete('pcLayoutEnabled');
     AppSettingsStore.delete('darkModeEnabled');
+    AppSettingsStore.delete('preferLanControl');
+    AppSettingsStore.delete('glassCardEnabled');
+    AppSettingsStore.delete('smartHoldingEnabled');
     AppStorage.setOrCreate('hideOfflineDevices', false);
     AppStorage.setOrCreate('selectedHomeId', '');
     AppStorage.setOrCreate('selectedHomeName', '');
@@ -145,7 +141,13 @@ struct SettingsPage {
     AppStorage.setOrCreate('homeSmoothSwitch', false);
     AppStorage.setOrCreate('pcLayoutEnabled', deviceInfo.deviceType === '2in1');
     AppStorage.setOrCreate('darkModeEnabled', false);
+    AppStorage.setOrCreate('preferLanControl', false);
+    AppStorage.setOrCreate('glassCardEnabled', true);
+    AppStorage.setOrCreate('smartHoldingEnabled', true);
+    holdingHandService.setEnabled(true);
     applyAppTheme(false);
+    (this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext()
+      .setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
     AppStorage.setOrCreate('isDarkMode', false);
     this.hideOfflineDevices = false;
     this.dualColumnMode = false;
@@ -155,6 +157,7 @@ struct SettingsPage {
     this.infoShowMoreContent = true;
     this.infoRefreshInterval = '30';
     this.sortDevicesByRoom = false;
+    this.preferLanControl = false;
     this.wallpaperImage = '';
     this.clearMessage = '已清空所有记住的设置项';
   }
@@ -245,6 +248,36 @@ struct SettingsPage {
                   .padding({ left: 4, right: 4 })
               }
 
+              // 桌面卡片与小艺指令
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text('桌面卡片与小艺指令')
+                    .fontFamily(this.appFontFamily('桌面卡片与小艺指令'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(15)
+                    .fontColor(HwColor.textPrimary)
+                  Text('自定义卡片固定设备/场景，复制小艺与 NFC 快捷指令')
+                    .fontFamily(this.appFontFamily('自定义卡片固定设备/场景，复制小艺与 NFC 快捷指令'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(12)
+                    .fontColor(MijiaOverviewCardText)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(16)
+                  .fontColor([MijiaOverviewCardText])
+              }
+              .width('100%')
+              .padding(HwSpace.lg)
+              .borderRadius(HwRadius.card)
+              .backgroundColor(MijiaOverviewCard)
+              .clip(true)
+              .onClick(() => {
+                this.getUIContext().getRouter().pushUrl({ url: 'pages/WidgetManagePage' }).catch((): void => {
+                });
+              })
+
               // 隐藏离线设备
               Row({ space: 12 }) {
                 Column({ space: 4 }) {
@@ -252,7 +285,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('隐藏离线设备'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('首页不显示离线设备')
                     .fontFamily(this.appFontFamily('首页不显示离线设备'))
                     .fontWeight(this.appFontWeight())
@@ -262,6 +295,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.hideOfflineDevices })
+                  .selectedColor(HwColor.primary)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('hideOfflineDevices', isOn);
                   })
@@ -270,7 +304,98 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
+              .clip(true)
+
+              // 智感握姿单手适配
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text('智感握姿单手适配')
+                    .fontFamily(this.appFontFamily('智感握姿单手适配'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(15)
+                    .fontColor(HwColor.textPrimary)
+                  Text(`左手握持时电源与执行钮自动靠左（当前：${this.holdingHandStatusText}）`)
+                    .fontFamily(this.appFontFamily(`左手握持时电源与执行钮自动靠左（当前：${this.holdingHandStatusText}）`))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(12)
+                    .fontColor(MijiaOverviewCardText)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.smartHoldingEnabled })
+                  .selectedColor(HwColor.primary)
+                  .onChange((isOn: boolean) => {
+                    this.smartHoldingEnabled = isOn;
+                    AppSettingsStore.setBoolean('smartHoldingEnabled', isOn);
+                    holdingHandService.setEnabled(isOn);
+                  })
+              }
+              .width('100%')
+              .padding(HwSpace.lg)
+              .borderRadius(HwRadius.card)
+              .backgroundColor(MijiaOverviewCard)
+              .clip(true)
+
+              // 碰一碰与隔空传送（HarmonyOS ShareKit 原生能力）
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text('碰一碰与隔空传送')
+                    .fontFamily(this.appFontFamily('碰一碰与隔空传送'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(15)
+                    .fontColor(HwColor.textPrimary)
+                  Text('在设备详情页碰一碰手机或隔空一抓，快速分享设备状态与快捷指令')
+                    .fontFamily(this.appFontFamily('在设备详情页碰一碰手机或隔空一抓，快速分享设备状态与快捷指令'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(12)
+                    .fontColor(MijiaOverviewCardText)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.harmonyShareEnabled })
+                  .selectedColor(HwColor.primary)
+                  .onChange((isOn: boolean) => {
+                    this.harmonyShareEnabled = isOn;
+                    AppSettingsStore.setBoolean('harmonyShareEnabled', isOn);
+                    if (isOn) {
+                      HarmonyShareService.startListening();
+                    } else {
+                      HarmonyShareService.stopListening();
+                    }
+                  })
+              }
+              .width('100%')
+              .padding(HwSpace.lg)
+              .borderRadius(HwRadius.card)
+              .backgroundColor(MijiaOverviewCard)
+              .clip(true)
+
+              // 优先局域网控制
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text('优先局域网控制')
+                    .fontFamily(this.appFontFamily('优先局域网控制'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(15)
+                    .fontColor(HwColor.textPrimary)
+                  Text('同 Wi-Fi 下优先直连设备，失败自动回退云端')
+                    .fontFamily(this.appFontFamily('同 Wi-Fi 下优先直连设备，失败自动回退云端'))
+                    .fontWeight(this.appFontWeight())
+                    .fontSize(12)
+                    .fontColor(MijiaOverviewCardText)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.preferLanControl })
+                  .selectedColor(HwColor.primary)
+                  .onChange((isOn: boolean) => {
+                    this.updateBoolean('preferLanControl', isOn);
+                  })
+              }
+              .width('100%')
+              .padding(HwSpace.lg)
+              .borderRadius(HwRadius.card)
+              .backgroundColor(MijiaOverviewCard)
               .clip(true)
 
               // 显示概览卡片
@@ -280,7 +405,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('显示概览卡片'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('关闭后首页不显示温度/湿度等概览卡片')
                     .fontFamily(this.appFontFamily('关闭后首页不显示温度/湿度等概览卡片'))
                     .fontWeight(this.appFontWeight())
@@ -290,6 +415,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.showOverviewCards })
+                  .selectedColor(HwColor.primary)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('showOverviewCards', isOn);
                   })
@@ -298,7 +424,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 按房间排序
@@ -308,7 +433,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('按房间排序'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('首页设备按本地房间分组排序')
                     .fontFamily(this.appFontFamily('首页设备按本地房间分组排序'))
                     .fontWeight(this.appFontWeight())
@@ -318,6 +443,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.sortDevicesByRoom })
+                  .selectedColor(HwColor.primary)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('sortDevicesByRoom', isOn);
                   })
@@ -326,7 +452,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 平滑切换
@@ -336,7 +461,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('平滑切换'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(this.pcLayoutEnabled ? MijiaOverviewCardText : Color.White)
+                    .fontColor(this.pcLayoutEnabled ? HwColor.textSecondary : HwColor.textPrimary)
                   Text(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '底栏切换带平滑动效')
                     .fontFamily(this.appFontFamily(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '底栏切换带平滑动效'))
                     .fontWeight(this.appFontWeight())
@@ -346,6 +471,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.homeSmoothSwitch })
+                  .selectedColor(HwColor.primary)
                   .enabled(!this.pcLayoutEnabled)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('homeSmoothSwitch', isOn);
@@ -355,7 +481,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 华氏度
@@ -365,7 +490,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('温度以华氏度℉'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('所有温度以华氏度显示')
                     .fontFamily(this.appFontFamily('所有温度以华氏度显示'))
                     .fontWeight(this.appFontWeight())
@@ -375,6 +500,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.temperatureFahrenheit })
+                  .selectedColor(HwColor.primary)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('temperatureFahrenheit', isOn);
                   })
@@ -383,7 +509,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 温度额外显示单位
@@ -393,7 +518,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('温度额外显示单位'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('温度数值后显示°C/°F单位')
                     .fontFamily(this.appFontFamily('温度数值后显示°C/°F单位'))
                     .fontWeight(this.appFontWeight())
@@ -403,6 +528,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.temperatureShowUnit })
+                  .selectedColor(HwColor.primary)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('temperatureShowUnit', isOn);
                   })
@@ -411,7 +537,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 信息页显示更多内容
@@ -421,7 +546,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('信息页显示更多内容'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('卡片显示设备数与平均值')
                     .fontFamily(this.appFontFamily('卡片显示设备数与平均值'))
                     .fontWeight(this.appFontWeight())
@@ -431,6 +556,7 @@ struct SettingsPage {
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
                 Toggle({ type: ToggleType.Switch, isOn: this.infoShowMoreContent })
+                  .selectedColor(HwColor.primary)
                   .onChange((isOn: boolean) => {
                     this.updateBoolean('infoShowMoreContent', isOn);
                   })
@@ -439,7 +565,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 自动刷新间隔
@@ -449,7 +574,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('自动刷新间隔'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text('首页与信息页数据自动刷新周期，点击切换')
                     .fontFamily(this.appFontFamily('首页与信息页数据自动刷新周期，点击切换'))
                     .fontWeight(this.appFontWeight())
@@ -474,7 +599,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
 
               // 背景与外观（自定义背景、字体等）
@@ -484,7 +608,7 @@ struct SettingsPage {
                     .fontFamily(this.appFontFamily('背景与外观'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text(this.wallpaperImage.length > 0 ? '已设置自定义背景' : '选择图片作为应用背景')
                     .fontFamily(this.appFontFamily(this.wallpaperImage.length > 0 ? '已设置自定义背景' : '选择图片作为应用背景'))
                     .fontWeight(this.appFontWeight())
@@ -493,15 +617,15 @@ struct SettingsPage {
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.picture'))
-                  .fontSize(18)
-                  .fontColor([MijiaOverviewCardText])
+                Image($r('app.media.ic_settings_wallpaper'))
+                  .width(22)
+                  .height(22)
+                  .objectFit(ImageFit.Contain)
               }
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/AppearanceSettingsPage' });
@@ -531,7 +655,6 @@ struct SettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .onClick(() => {
                 this.showClearAllDialog();
@@ -545,7 +668,7 @@ struct SettingsPage {
                       .fontFamily(this.appFontFamily('自动多栏'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(this.pcLayoutEnabled ? MijiaOverviewCardText : Color.White)
+                      .fontColor(this.pcLayoutEnabled ? HwColor.textSecondary : HwColor.textPrimary)
                     Text(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '平板自动分栏，详情右侧打开')
                       .fontFamily(this.appFontFamily('平板自动分栏，详情右侧打开'))
                       .fontWeight(this.appFontWeight())
@@ -555,6 +678,7 @@ struct SettingsPage {
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.autoMultiColumn })
+                    .selectedColor(HwColor.primary)
                     .enabled(!this.pcLayoutEnabled)
                     .onChange((isOn: boolean) => {
                       this.setAutoMultiColumn(isOn);
@@ -564,7 +688,6 @@ struct SettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
 
                 Row({ space: 12 }) {
@@ -573,7 +696,7 @@ struct SettingsPage {
                       .fontFamily(this.appFontFamily('侧边导航布局'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(Color.White)
+                      .fontColor(HwColor.textPrimary)
                     Text(this.is2in1 ? 'PC 侧边导航样式（2in1 默认开启）' : 'PC 侧边导航样式（平板默认关闭）')
                       .fontFamily(this.appFontFamily('PC 侧边导航样式'))
                       .fontWeight(this.appFontWeight())
@@ -583,6 +706,7 @@ struct SettingsPage {
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
                   Toggle({ type: ToggleType.Switch, isOn: this.pcLayoutEnabled })
+                    .selectedColor(HwColor.primary)
                     .onChange((isOn: boolean) => {
                       this.pcLayoutEnabled = isOn;
                       this.updateBoolean('pcLayoutEnabled', isOn);
@@ -599,7 +723,6 @@ struct SettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
               }
             }
@@ -625,9 +748,8 @@ struct SettingsPage {
           symbol: $r('sys.symbol.chevron_left'),
           buttonSize: 40,
           iconSize: 20,
-          tint: '#FFFFFF',
           onAction: () => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('设置')
@@ -636,24 +758,20 @@ struct SettingsPage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
       }
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDarkMode ? HwColor.backgroundDark : HwColor.background)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

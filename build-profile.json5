@@ -2,34 +2,19 @@
   "app": {
     // 签名配置不随仓库分发：请在 DevEco Studio 中通过
     // File > Project Structure > Signing Configs 自行生成并填写。
-    "signingConfigs": [
-      {
-        "name": "default",
-        "type": "HarmonyOS",
-        "material": {
-          "certpath": "C:\\Users\\yifen\\.ohos\\config\\default_miha_hm-main_um-bOvfDZee9uoUw2hkDGjKVHJ-36ttQcrTiXBKnxOc=.cer",
-          "keyAlias": "debugKey",
-          "keyPassword": "0000001A078785B64DC986EF8366DCA54C84211C68471B743ACB413515D115559323113DF737B416B37F",
-          "profile": "C:\\Users\\yifen\\.ohos\\config\\default_miha_hm-main_um-bOvfDZee9uoUw2hkDGjKVHJ-36ttQcrTiXBKnxOc=.p7b",
-          "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\yifen\\.ohos\\config\\default_miha_hm-main_um-bOvfDZee9uoUw2hkDGjKVHJ-36ttQcrTiXBKnxOc=.p12",
-          "storePassword": "0000001A73CC6295A1AE077B6314AE958E282834CAD291B63BB70DE98942260E9C657CD782EC4966DE54"
-        }
-      }
-    ],
+    "signingConfigs": [],
     "products": [
       {
         "name": "default",
         "signingConfig": "default",
-        "compileSdkVersion": "6.1.0(23)",
         "compatibleSdkVersion": "5.0.0(12)",
-        "targetSdkVersion": "6.1.0(23)",
+        "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS"
       }
     ],
     "buildModeSet": [
       {
-        "name": "debug",
+        "name": "debug"
       },
       {
         "name": "release"

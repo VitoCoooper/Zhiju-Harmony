@@ -19,37 +19,24 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { router, uiAppearance } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
+import { uiAppearance } from '@kit.ArkUI';
+import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, applyAppTheme } from '../utils/DesignTokens';
-import { loadCustomFonts } from '../utils/CustomFonts';
+import { loadCustomFonts, resolveAppFontFamily } from '../utils/CustomFonts';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
+import { describeSystemMaterialStatus } from '../utils/SystemMaterial';
 
 @Entry
 @Component
 struct AppearanceSettingsPage {
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
@@ -63,6 +50,8 @@ struct AppearanceSettingsPage {
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
   @StorageLink('cardsFromTop') cardsFromTop: boolean = true;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
+  @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
   @StorageLink('customFonts') customFonts: string[] = [];
   @State backgroundMessage: string = '';
   @State fontMessage: string = '';
@@ -80,12 +69,12 @@ struct AppearanceSettingsPage {
   }
 
   private fontDir(): string {
-    const context = getContext(this) as common.UIAbilityContext;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     return `${context.filesDir}/custom_fonts`;
   }
 
   loadCustomFonts(): void {
-    const context = getContext(this) as common.UIAbilityContext;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     loadCustomFonts(context.filesDir, this.customFonts);
   }
 
@@ -113,7 +102,7 @@ struct AppearanceSettingsPage {
 
   async pickBackgroundImage(): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const imagePicker = new photoAccessHelper.PhotoViewPicker();
       const result = await imagePicker.select({
         MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
@@ -135,7 +124,7 @@ struct AppearanceSettingsPage {
       } catch (copyErr) {
         // Keep the picker URI when the sandbox copy is unavailable.
       }
-      router.pushUrl({
+      this.getUIContext().getRouter().pushUrl({
         url: 'pages/BackgroundCropPage',
         params: { sourceUri: cropUri }
       });
@@ -171,7 +160,7 @@ struct AppearanceSettingsPage {
 
   async uploadFont(): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const documentPicker = new picker.DocumentViewPicker(context);
       const result = await documentPicker.select({
         maxSelectNumber: 1,
@@ -299,7 +288,7 @@ struct AppearanceSettingsPage {
 
   private applyFontSizeScale(): void {
     try {
-      const appContext = (getContext(this) as common.UIAbilityContext).getApplicationContext();
+      const appContext = (this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext();
       let scale: number = 1;
       if (this.fontSizeMode === 'custom') {
         scale = this.fontSizeValue / 16;
@@ -420,7 +409,7 @@ struct AppearanceSettingsPage {
                   .fontFamily(this.appFontFamily('深色模式'))
                   .fontWeight(this.appFontWeight())
                   .fontSize(15)
-                  .fontColor(Color.White)
+                  .fontColor(HwColor.textPrimary)
                 Text('开启后应用内使用深色主题，仅应用内生效，不跟随系统')
                   .fontFamily(this.appFontFamily('开启后应用内使用深色主题，仅应用内生效，不跟随系统'))
                   .fontWeight(this.appFontWeight())
@@ -430,10 +419,13 @@ struct AppearanceSettingsPage {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.isDarkMode })
+                .selectedColor(HwColor.primary)
                 .onChange((isOn: boolean) => {
                   applyAppTheme(isOn);
                   AppSettingsStore.setBoolean('darkModeEnabled', isOn);
                   AppStorage.setOrCreate('isDarkMode', isOn);
+                  (this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext().setColorMode(isOn ?
+                    ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
                   FeedbackLogService.recordOperation('SETTING', isOn ? '开启深色模式' : '关闭深色模式');
                 })
             }
@@ -441,7 +433,64 @@ struct AppearanceSettingsPage {
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
+            .clip(true)
+
+            Row({ space: 12 }) {
+              Column({ space: 4 }) {
+                Text('鸿蒙沉浸玻璃材质')
+                  .fontFamily(this.appFontFamily('鸿蒙沉浸玻璃材质'))
+                  .fontWeight(this.appFontWeight())
+                  .fontSize(15)
+                  .fontColor(HwColor.textPrimary)
+                Text(describeSystemMaterialStatus())
+                  .fontFamily(this.appFontFamily(describeSystemMaterialStatus()))
+                  .fontWeight(this.appFontWeight())
+                  .fontSize(12)
+                  .fontColor(MijiaOverviewCardText)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.glassCardEnabled })
+                .selectedColor(HwColor.primary)
+                .onChange((isOn: boolean) => {
+                  this.glassCardEnabled = isOn;
+                  AppSettingsStore.setBoolean('glassCardEnabled', isOn);
+                  FeedbackLogService.recordOperation('SETTING', isOn ? '开启玻璃质感卡片' : '关闭玻璃质感卡片');
+                })
+            }
+            .width('100%')
+            .padding(HwSpace.lg)
+            .borderRadius(HwRadius.card)
+            .backgroundColor(MijiaOverviewCard)
+            .clip(true)
+
+            Row({ space: 12 }) {
+              Column({ space: 4 }) {
+                Text('沉浸光感交互反馈')
+                  .fontFamily(this.appFontFamily('沉浸光感交互反馈'))
+                  .fontWeight(this.appFontWeight())
+                  .fontSize(15)
+                  .fontColor(HwColor.textPrimary)
+                Text('触摸卡片与控件时触发 HarmonyOS 7 原生光随指动、形变与边缘点光源')
+                  .fontFamily(this.appFontFamily('触摸卡片与控件时触发 HarmonyOS 7 原生光随指动、形变与边缘点光源'))
+                  .fontWeight(this.appFontWeight())
+                  .fontSize(12)
+                  .fontColor(MijiaOverviewCardText)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.immersiveLightEnabled })
+                .selectedColor(HwColor.primary)
+                .onChange((isOn: boolean) => {
+                  this.immersiveLightEnabled = isOn;
+                  AppSettingsStore.setBoolean('immersiveLightEnabled', isOn);
+                  FeedbackLogService.recordOperation('SETTING', isOn ? '开启沉浸光感交互' : '关闭沉浸光感交互');
+                })
+            }
+            .width('100%')
+            .padding(HwSpace.lg)
+            .borderRadius(HwRadius.card)
+            .backgroundColor(MijiaOverviewCard)
             .clip(true)
 
             Row({ space: 12 }) {
@@ -450,7 +499,7 @@ struct AppearanceSettingsPage {
                   .fontFamily(this.appFontFamily('所有页面卡片从顶部开始排列'))
                   .fontWeight(this.appFontWeight())
                   .fontSize(15)
-                  .fontColor(Color.White)
+                  .fontColor(HwColor.textPrimary)
                 Text('开启后首页、设备详情、信息、我的、房间等页面内容从顶部开始排列')
                   .fontFamily(this.appFontFamily('开启后首页、设备详情、信息、我的、房间等页面内容从顶部开始排列'))
                   .fontWeight(this.appFontWeight())
@@ -460,6 +509,7 @@ struct AppearanceSettingsPage {
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.cardsFromTop })
+                .selectedColor(HwColor.primary)
                 .onChange((isOn: boolean) => {
                   this.cardsFromTop = isOn;
                   AppSettingsStore.setBoolean('cardsFromTop', isOn);
@@ -469,7 +519,6 @@ struct AppearanceSettingsPage {
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
             .clip(true)
 
             Row({ space: 12 }) {
@@ -478,7 +527,7 @@ struct AppearanceSettingsPage {
                     .fontFamily(this.appFontFamily('更换字体'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text(this.fontMode === 'custom' ? '自定义字体' : '跟随系统')
                     .fontFamily(this.appFontFamily(this.fontMode === 'custom' ? '自定义字体' : '跟随系统'))
                     .fontWeight(this.appFontWeight())
@@ -495,7 +544,6 @@ struct AppearanceSettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .bindMenu(this.fontModeMenu())
 
@@ -506,7 +554,7 @@ struct AppearanceSettingsPage {
                       .fontFamily(this.appFontFamily('英文/数字字体'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(Color.White)
+                      .fontColor(HwColor.textPrimary)
                     Text(this.fontFamilyEn === 'system' ? '跟随系统' : this.fontFamilyEn)
                       .fontFamily(this.appFontFamily(this.fontFamilyEn === 'system' ? '跟随系统' : this.fontFamilyEn))
                       .fontWeight(this.appFontWeight())
@@ -523,7 +571,6 @@ struct AppearanceSettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(true))
 
@@ -533,7 +580,7 @@ struct AppearanceSettingsPage {
                       .fontFamily(this.appFontFamily('中文字体'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(Color.White)
+                      .fontColor(HwColor.textPrimary)
                     Text(this.fontFamilyZh === 'system' ? '跟随系统' : this.fontFamilyZh)
                       .fontFamily(this.appFontFamily(this.fontFamilyZh === 'system' ? '跟随系统' : this.fontFamilyZh))
                       .fontWeight(this.appFontWeight())
@@ -550,7 +597,6 @@ struct AppearanceSettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(false))
 
@@ -560,7 +606,7 @@ struct AppearanceSettingsPage {
                       .fontFamily(this.appFontFamily('上传字体'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(Color.White)
+                      .fontColor(HwColor.textPrimary)
                     Text(`支持 ttf / otf，已上传 ${this.customFonts.length} 个`)
                       .fontFamily(this.appFontFamily(`支持 ttf / otf，已上传 ${this.customFonts.length} 个`))
                       .fontWeight(this.appFontWeight())
@@ -577,7 +623,6 @@ struct AppearanceSettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
                 .onClick(() => {
                   this.uploadFont();
@@ -591,7 +636,7 @@ struct AppearanceSettingsPage {
                       .fontFamily(this.appFontFamily('管理字体'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
-                      .fontColor(Color.White)
+                      .fontColor(HwColor.textPrimary)
                     Text(`改名、删除已上传的 ${this.customFonts.length} 个字体`)
                       .fontFamily(this.appFontFamily(`改名、删除已上传的 ${this.customFonts.length} 个字体`))
                       .fontWeight(this.appFontWeight())
@@ -608,10 +653,9 @@ struct AppearanceSettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
                 .onClick(() => {
-                  router.pushUrl({ url: 'pages/FontManagePage' });
+                  this.getUIContext().getRouter().pushUrl({ url: 'pages/FontManagePage' });
                 })
               }
 
@@ -621,7 +665,7 @@ struct AppearanceSettingsPage {
                     .fontFamily(this.appFontFamily('字体大小'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text(this.fontSizeMode === 'custom' ? `自定义(${this.fontSizeValue})` : '跟随系统')
                     .fontFamily(this.appFontFamily(this.fontSizeMode === 'custom' ? `自定义(${this.fontSizeValue})` : '跟随系统'))
                     .fontWeight(this.appFontWeight())
@@ -638,7 +682,6 @@ struct AppearanceSettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .bindMenu(this.fontSizeModeMenu())
 
@@ -648,7 +691,7 @@ struct AppearanceSettingsPage {
                     .fontFamily(this.appFontFamily('字体大小'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Slider({
                     value: this.fontSizeValue,
                     min: 12,
@@ -671,7 +714,6 @@ struct AppearanceSettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
               }
 
@@ -681,7 +723,7 @@ struct AppearanceSettingsPage {
                     .fontFamily(this.appFontFamily('字体粗细'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text(this.fontWeightMode === 'custom' ? `自定义(${this.fontWeightValue})` : '跟随系统')
                     .fontFamily(this.appFontFamily(this.fontWeightMode === 'custom' ? `自定义(${this.fontWeightValue})` : '跟随系统'))
                     .fontWeight(this.appFontWeight())
@@ -698,7 +740,6 @@ struct AppearanceSettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .bindMenu(this.fontWeightModeMenu())
 
@@ -708,7 +749,7 @@ struct AppearanceSettingsPage {
                     .fontFamily(this.appFontFamily('字体粗细'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Slider({
                     value: this.fontWeightValue,
                     min: 100,
@@ -731,7 +772,6 @@ struct AppearanceSettingsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
               }
 
@@ -741,7 +781,7 @@ struct AppearanceSettingsPage {
                     .fontFamily(this.appFontFamily('更换背景'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                   Text(this.autoMultiColumn
                     ? '自动多栏开启时不可用'
                     : (this.wallpaperImage.length > 0 ? '已设置背景' : '未设置背景'))
@@ -754,15 +794,15 @@ struct AppearanceSettingsPage {
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.picture'))
-                  .fontSize(18)
-                  .fontColor([MijiaOverviewCardText])
+                Image($r('app.media.ic_settings_wallpaper'))
+                  .width(22)
+                  .height(22)
+                  .objectFit(ImageFit.Contain)
               }
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .enabled(!this.autoMultiColumn)
               .opacity(this.autoMultiColumn ? 0.4 : 1)
@@ -785,7 +825,6 @@ struct AppearanceSettingsPage {
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
               .clip(true)
               .enabled(!this.autoMultiColumn)
               .opacity(this.autoMultiColumn ? 0.4 : 1)
@@ -813,9 +852,8 @@ struct AppearanceSettingsPage {
           symbol: $r('sys.symbol.chevron_left'),
           buttonSize: 40,
           iconSize: 20,
-          tint: '#FFFFFF',
           onAction: () => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('外观设置')
@@ -824,24 +862,20 @@ struct AppearanceSettingsPage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
       }
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDarkMode ? HwColor.backgroundDark : HwColor.background)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

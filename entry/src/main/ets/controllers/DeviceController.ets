@@ -30,6 +30,22 @@ import {
   SelectableDeviceTransport
 } from './DeviceTransport';
 
+// 在传输回退结束后检查回执，避免设备明确拒绝的动作经其他通道再执行一次。
+export function checkDeviceReply(result: Object | undefined): void {
+  const reply = result as Record<string, Object> | undefined;
+  const code = reply?.['code'];
+  if (code === 0 || code === 1 || code === '0' || code === '1') {
+    return;
+  }
+  if (code === undefined || code === null || code === '') {
+    throw new Error('未收到设备确认，请刷新后核对');
+  }
+  if (Number(code) === -704010000 || Number(code) === -704042011) {
+    throw new Error('设备离线或已移除，请刷新设备列表');
+  }
+  throw new Error('设备未接受指令（' + String(code) + '）');
+}
+
 export class DeviceController {
   private readonly transports: SelectableDeviceTransport[];
   private readonly eventBus: DeviceEventBus;
@@ -38,11 +54,16 @@ export class DeviceController {
     cloudTransport: SelectableDeviceTransport,
     eventBus: DeviceEventBus = new DeviceEventBus(),
     lanTransport?: SelectableDeviceTransport,
-    mqttTransport?: SelectableDeviceTransport
+    mqttTransport?: SelectableDeviceTransport,
+    preferLan: boolean = false
   ) {
-    this.transports = [cloudTransport];
-    if (lanTransport !== undefined) {
-      this.transports.push(lanTransport);
+    if (preferLan && lanTransport !== undefined) {
+      this.transports = [lanTransport, cloudTransport];
+    } else {
+      this.transports = [cloudTransport];
+      if (lanTransport !== undefined) {
+        this.transports.push(lanTransport);
+      }
     }
     if (mqttTransport !== undefined) {
       this.transports.push(mqttTransport);
@@ -86,8 +107,11 @@ export class DeviceController {
     const result = await this.runWithFallback<Object | undefined>(async (transport: SelectableDeviceTransport) => {
       return transport.setProperty(did, siid, piid, value);
     });
+    checkDeviceReply(result);
     FeedbackLogService.recordOperation('DEVICE',
       `设置属性结果 did=${did} siid=${siid} piid=${piid} result=${result === undefined ? 'undefined' : JSON.stringify(result)}`);
+    const change: DevicePropertyResult = { did: did, siid: siid, piid: piid, value: value };
+    this.eventBus.publish('property_changed', did, change);
     return result;
   }
 
@@ -100,7 +124,8 @@ export class DeviceController {
     FeedbackLogService.recordOperation('DEVICE', `调用动作 did=${did} siid=${siid} aiid=${aiid}`);
     const result = await this.runWithFallback<Record<string, Object> | undefined>(async (transport: SelectableDeviceTransport) => {
       return transport.callAction(did, siid, aiid, inList);
-    });
+    }, false);
+    checkDeviceReply(result);
     FeedbackLogService.recordOperation('DEVICE',
       `调用动作结果 did=${did} siid=${siid} aiid=${aiid} result=${result === undefined ? 'undefined' : JSON.stringify(result)}`);
     return result;
@@ -121,13 +146,16 @@ export class DeviceController {
   }
 
   private async runWithFallback<T>(
-    operation: (transport: SelectableDeviceTransport) => Promise<T>
+    operation: (transport: SelectableDeviceTransport) => Promise<T>,
+    retryAfterSend: boolean = true
   ): Promise<T> {
     let lastError: Error | undefined = undefined;
     for (let i = 0; i < this.transports.length; i++) {
       const transport = this.transports[i];
+      let attempted = false;
       try {
         if (await transport.isAvailable()) {
+          attempted = true;
           return await operation(transport);
         }
       } catch (err) {
@@ -135,6 +163,10 @@ export class DeviceController {
         FeedbackLogService.recordError('DEVICE', `传输通道 ${transport.kind} 失败: ${lastError.message}`);
         const payload = new TransportErrorPayload(lastError.message, transport.kind);
         this.eventBus.publish('error', '', payload, transport.kind);
+        // 喂食等动作可能已执行，丢失回执时不能换通道重发。
+        if (attempted && !retryAfterSend) {
+          throw lastError;
+        }
       }
     }
     if (lastError !== undefined) {

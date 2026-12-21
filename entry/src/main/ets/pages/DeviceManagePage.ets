@@ -11,6 +11,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { userMessage } from '../models/XiaomiErrors';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { common } from '@kit.AbilityKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
@@ -36,21 +38,7 @@ export struct DeviceManagePage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -78,7 +66,7 @@ export struct DeviceManagePage {
     this.loading = true;
     this.errorMessage = '';
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, forceRefresh);
       const deviceMap = JSON.parse(snapshot.devicesJson) as Record<string, XiaomiDevice>;
       const allDevices: XiaomiDevice[] = [];
@@ -102,7 +90,7 @@ export struct DeviceManagePage {
       this.devices = DeviceRemovalStore.filter(visibleDevices);
       FeedbackLogService.recordOperation('PAGE', '设备管理页: 共 ' + this.devices.length + ' 台设备');
     } catch (err) {
-      this.errorMessage = err instanceof Error ? err.message : '加载设备失败';
+      this.errorMessage = userMessage(err as Error, '加载设备失败');
       Logger.error('device manage load failed, %{public}s', this.errorMessage);
     } finally {
       this.loading = false;
@@ -126,41 +114,42 @@ export struct DeviceManagePage {
   }
 
   private deviceSymbol(device: XiaomiDevice): Resource {
-    const model = device.model;
-    if (model.includes('aircondition') || model.includes('airconditioner') || model.includes('kt')) {
-      return $r('sys.symbol.snowflake');
+    const text = `${device.model} ${device.name}`.toLowerCase();
+    if (text.includes('fishbowl') || text.includes('fish-tank') || text.includes('鱼缸')) {
+      return $r('app.media.ic_dev_fishbowl');
     }
-    if (model.includes('vacuum') || model.includes('robot') || model.includes('scavenger')) {
-      return $r('sys.symbol.bolt');
+    if (text.includes('aircondition') || text.includes('acpartner') || text.includes('kt') || text.includes('空调')) {
+      return $r('app.media.ic_dev_ac');
     }
-    if (model.includes('light') || model.includes('bulb') || model.includes('lamp')) {
-      return $r('sys.symbol.lightbulb_fill');
+    if (text.includes('light') || text.includes('bulb') || text.includes('lamp') || text.includes('灯')) {
+      return $r('app.media.ic_dev_light');
     }
-    if (model.includes('humid') || model.includes('dehumid')) {
-      return $r('sys.symbol.drop_fill');
+    if (text.includes('humid') || text.includes('dehumid') || text.includes('airfresh') || text.includes('fresh') ||
+      text.includes('purifier') || text.includes('净化') || text.includes('加湿')) {
+      return $r('app.media.ic_dev_purifier');
     }
-    if (model.includes('airfresh') || model.includes('fresh')) {
-      return $r('sys.symbol.wind');
+    if (text.includes('camera') || text.includes('doorbell') || text.includes('ipc') || text.includes('摄像')) {
+      return $r('app.media.ic_dev_camera');
     }
-    if (model.includes('tv') || model.includes('projector')) {
-      return $r('sys.symbol.video_fill');
+    if (text.includes('lock') || text.includes('门锁')) {
+      return $r('app.media.ic_dev_lock');
     }
-    if (model.includes('camera') || model.includes('doorbell')) {
-      return $r('sys.symbol.video_fill');
+    if (text.includes('speaker') || text.includes('sound') || text.includes('音箱')) {
+      return $r('app.media.ic_dev_speaker');
     }
-    if (model.includes('router') || model.includes('wifi') || model.includes('.ap.')) {
-      return $r('sys.symbol.wifi');
+    if (text.includes('router') || text.includes('wifi') || text.includes('.ap.') || text.includes('路由')) {
+      return $r('app.media.ic_dev_router');
     }
-    if (model.includes('plug') || model.includes('switch')) {
-      return $r('sys.symbol.power');
+    if (text.includes('plug') || text.includes('socket') || text.includes('switch') || text.includes('插座')) {
+      return $r('app.media.ic_dev_plug');
     }
-    if (model.includes('curtain') || model.includes('motor')) {
-      return $r('sys.symbol.wind');
+    if (text.includes('curtain') || text.includes('motor') || text.includes('窗帘')) {
+      return $r('app.media.ic_dev_curtain');
     }
-    if (model.includes('sensor') || model.includes('gateway')) {
-      return $r('sys.symbol.house');
+    if (text.includes('sensor') || text.includes('gateway') || text.includes('传感')) {
+      return $r('app.media.ic_dev_sensor');
     }
-    return $r('sys.symbol.gearshape');
+    return $r('app.media.ic_dev_generic');
   }
 
   @Builder
@@ -192,9 +181,10 @@ export struct DeviceManagePage {
             .height(36)
             .objectFit(ImageFit.Contain)
         } else {
-          SymbolGlyph(this.deviceSymbol(device))
-            .fontSize(20)
-            .fontColor([Color.White])
+          Image(this.deviceSymbol(device))
+            .width(36)
+            .height(36)
+            .objectFit(ImageFit.Contain)
         }
       }
       .width(48)
@@ -247,7 +237,6 @@ export struct DeviceManagePage {
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.control)
     .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
     .clip(true)
   }
 
@@ -335,7 +324,6 @@ export struct DeviceManagePage {
               .padding({ top: HwSpace.lg, bottom: HwSpace.lg })
               .borderRadius(HwRadius.card)
               .backgroundColor(MijiaOverviewCard)
-              .border({ width: 1, color: '#24FFFFFF' })
 
               if (this.devices.length === 0) {
                 Text(this.selectedHomeId === ALL_HOMES_ID ? '没有设备' : '当前家庭没有设备')
@@ -374,7 +362,6 @@ export struct DeviceManagePage {
         Row() {
           IconCircleButton({
             symbol: $r('sys.symbol.chevron_left'),
-            tint: '#FFFFFF',
             onAction: () => {
               this.pageInfos.pop();
             }
@@ -389,7 +376,6 @@ export struct DeviceManagePage {
           Blank()
           IconCircleButton({
             symbol: $r('sys.symbol.arrow_counterclockwise'),
-            tint: '#FFFFFF',
             buttonEnabled: !this.refreshing,
             spinning: this.refreshing,
             onAction: () => {
@@ -400,11 +386,7 @@ export struct DeviceManagePage {
         .width('100%')
         .height(56 + this.statusBarHeight)
         .padding({ left: 16, right: 16, top: this.statusBarHeight })
-        .linearGradient({
-          angle: 90,
-          colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-        })
-        .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+        .backgroundColor(HwColor.background)
       }
       .width('100%')
       .height('100%')

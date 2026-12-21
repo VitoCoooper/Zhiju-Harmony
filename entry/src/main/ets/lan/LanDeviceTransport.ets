@@ -131,7 +131,7 @@ export class LanDeviceTransport implements SelectableDeviceTransport {
       }
     };
     const result = await this.request(did, fullMsg);
-    return result;
+    return result['result'] as Record<string, Object> | undefined;
   }
 
   async sendRaw(payload: Uint8Array, retries: number = 1): Promise<void> {

@@ -20,12 +20,17 @@
  */
 
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
-import { parseMIoTSpecInstance, MIoTSpecInstance } from '../main/ets/models/MIotSpecModels';
-import { parseXiaomiDevice, parseXiaomiHome, XiaomiDevice, XiaomiHome } from '../main/ets/models/XiaomiHomeModels';
+import { parseMIoTSpecInstance, parseMijiaSpecPageJson } from '../main/ets/models/MIotSpecModels';
+import { MijiaApiClient, MijiaAuthData } from '../main/ets/cloud/MijiaApiClient';
+import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankWarningBits, tankReading, validTankPeriod } from '../main/ets/utils/TankDisplay';
+import { routerAddress, isLightDevice, parseXiaomiDevice, parseXiaomiHome } from '../main/ets/models/XiaomiHomeModels';
 import { calcGroupId } from '../main/ets/utils/CryptoUtils';
-import { buildServiceControls, CapabilityControlType } from '../main/ets/components/CapabilityRenderer';
+import {
+  tankModes, actionInput, buildServiceActions, buildServiceControls, CapabilityControlType,
+  findPrimaryPower, numericInput, switchState, translateMiotText, translateMiotUnit
+} from '../main/ets/components/CapabilityRenderer';
 import { DeviceEventBus, DeviceEvent } from '../main/ets/events/DeviceEventBus';
-import { DeviceController } from '../main/ets/controllers/DeviceController';
+import { DeviceController, checkDeviceReply } from '../main/ets/controllers/DeviceController';
 import {
   DevicePropertyParam,
   DevicePropertyResult,
@@ -37,6 +42,11 @@ import { LanDeviceSession } from '../main/ets/models/LanDeviceSession';
 import { LanConnectionError } from '../main/ets/models/XiaomiErrors';
 import { mijiaParamsToForm, rc4 } from '../main/ets/utils/MijiaCrypto';
 import { bytesToHex, stringToBytes } from '../main/ets/utils/CryptoUtils';
+import { parseMijiaUri } from '../main/ets/services/XiaoyiActionService';
+import { extractProductIconUrl, isIconMissExpired } from '../main/ets/services/DeviceIconService';
+import { isRetryableReadUri } from '../main/ets/cloud/MijiaApiClient';
+import { hasCjkText, resolveAppFontFamily } from '../main/ets/utils/CustomFonts';
+import { resolveHoldingHandState, resolveOperatingHandState } from '../main/ets/services/HoldingHandService';
 
 interface RawHome {
   id: string;
@@ -86,8 +96,17 @@ interface TestPayload {
   value: boolean;
 }
 
+class MessageFixture extends MijiaApiClient {
+  async request(uri: string, data: Object): Promise<Record<string, Object>> {
+    return JSON.parse('{"messages":[{"id":"1","title":"电池不足","time":100},' +
+      '{"list":[{"message_id":"2","content":{"title":"清洁完成"}},' +
+      '{"time":101,"did":"fan","desc":"已关闭"}]}]}') as Record<string, Object>;
+  }
+}
+
 class WorkingTransport implements SelectableDeviceTransport {
   readonly kind: string = 'working';
+  actionCalls: number = 0;
   async isAvailable(): Promise<boolean> {
     return true;
   }
@@ -107,9 +126,11 @@ class WorkingTransport implements SelectableDeviceTransport {
     return result;
   }
   async setProperty(did: string, siid: number, piid: number, value: Object): Promise<Object | undefined> {
-    return value;
+    const reply: Record<string, Object> = { 'code': 0 };
+    return reply;
   }
   async callAction(did: string, siid: number, aiid: number, inList: Object[]): Promise<Record<string, Object> | undefined> {
+    this.actionCalls++;
     return undefined;
   }
 }
@@ -144,6 +165,56 @@ export default function localUnitTest() {
     afterAll(() => {
     });
 
+    it('tankMaintenance', 0, () => {
+      expect(tankWarningBits(384, 0).join(',')).assertEqual('7,8');
+      expect(tankWarningBits(384, 128).join(',')).assertEqual('8');
+      expect(tankWarningBits(512, 0).join(',')).assertEqual('9');
+      expect(tankWarningBits(undefined, 0).length).assertEqual(0);
+      expect(tankFilterText(0, 0, true)).assertEqual('已过期');
+      expect(tankFilterText(12, 49, false)).assertEqual('剩余 12% · 2天1小时');
+      expect(tankFilterText(undefined, 65535, false)).assertEqual('暂未读取');
+    });
+
+    it('tankEditGuard', 0, () => {
+      expect(tankDays(127)).assertEqual('每天');
+      expect(tankDays(65)).assertEqual('周一、日');
+      expect(tankDays(0)).assertEqual('未选择日期');
+      expect(tankDays(undefined)).assertEqual('暂未读取');
+      expect(tankRangeValid('9.4', 15, 25)).assertTrue();
+      expect(tankRangeValid('9.4', 25, 25)).assertFalse();
+      expect(tankRangeValid('9.5', 10, 20)).assertFalse();
+      expect(tankRangeValid('9.5', 41, 20)).assertFalse();
+      expect(tankRangeValid('9.5', 25, undefined)).assertFalse();
+    });
+
+    it('tankSettings', 0, () => {
+      expect(tankReading('5.3', 'pumpCurrent:0, time:26-12-18-5,4:2:38!')).assertEqual('0');
+      expect(tankReading('5.4', 376)).assertEqual('15天16小时');
+      expect(tankReading('17.1', 0)).assertEqual('暂未读取');
+      expect(validTankPeriod('22:00:00-07:00:00')).assertTrue();
+      expect(validTankPeriod('25:00:00-07:00:00')).assertFalse();
+      expect(tankColorChannel(0x123456, 1, 255)).assertEqual(0x12ff56);
+    });
+
+    it('tankLightModes', 0, () => {
+      const ids = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+      const modes = tankModes('15116202-%E5%8D%88%E5%A4%9C-6-100,16724753-hfjh_nmg-4,14279679-hfjh_xlg-5,16777215-hfjh_white-3,7,0,1,2,3,99', ids);
+      expect(modes.map(m => m.id).join(',')).assertEqual('6,4,5,3,7,0,1,2');
+      expect(modes[0].name).assertEqual('午夜');
+      expect(modes[0].color).assertEqual('#e6a7aa');
+      expect(modes[3].name).assertEqual('白光');
+      expect(tankModes(undefined, [0, 8]).length).assertEqual(1);
+    });
+
+    it('routerAddress', 0, () => {
+      expect(routerAddress('192.168.31.1')).assertEqual('192.168.31.1');
+      expect(routerAddress('172.16.1.1')).assertEqual('172.16.1.1');
+      expect(routerAddress('192.168.1.1@example.org')).assertEqual('');
+      expect(routerAddress('172.32.1.1')).assertEqual('');
+      expect(routerAddress('10.0.0.256')).assertEqual('');
+      expect(routerAddress('')).assertEqual('');
+    });
+
     it('parseHome', 0, () => {
       const rawHome: RawHome = {
         id: 'home_1',
@@ -176,6 +247,24 @@ export default function localUnitTest() {
       expect(device.model).assertEqual('yeelink.light.lamp1');
       expect(device.online).assertEqual(true);
       expect(device.manufacturer).assertEqual('yeelink');
+      expect(isLightDevice(device)).assertTrue();
+      device.name = '客厅鱼缸灯';
+      device.urn = 'urn:miot-spec-v2:device:fish-tank:0000A0A2:vendor:1';
+      expect(isLightDevice(device)).assertFalse();
+    });
+
+    it('flatAndGroupedCloudMessages', 0, async () => {
+      const auth: MijiaAuthData = {
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      };
+      const client = new MessageFixture(auth);
+      const items = await client.getMessageList('1');
+      expect(items.length).assertEqual(3);
+      expect(items[0].title).assertEqual('电池不足');
+      expect(items[1].messageId).assertEqual('2');
+      expect(items[2].title).assertEqual('已关闭');
+      expect(items[2].messageId.length > 0).assertTrue();
     });
 
     it('parseMiotSpec', 0, () => {
@@ -201,6 +290,93 @@ export default function localUnitTest() {
       expect(spec.services.length).assertEqual(1);
       expect(spec.services[0].properties.length).assertEqual(1);
       expect(spec.services[0].properties[0].writable).assertEqual(true);
+    });
+
+    it('localizedSpecSurvivesCacheAndKeepsActionInputs', 0, () => {
+      const raw = JSON.parse('{"props":{"product":{"model":"demo.tank"},"tree":{"services":[' +
+        '{"iid":2,"type":"fish-tank","properties":[' +
+        '{"iid":1,"type":"on","format":"bool","access":["read","write"]},' +
+        '{"iid":2,"type":"mode","format":"uint8","access":["write"],"valueList":[{"value":7,"description":"Day"}]},' +
+        '{"iid":3,"type":"temperature","unit":"celsius","access":["read"]},' +
+        '{"iid":5,"type":"feeding-measure","format":"uint8","access":[],"valueRange":[1,3,1]}],' +
+        '"actions":[{"iid":1,"type":"pet-food-out","in":[5]}]}]},' +
+        '"i18n":{"zh_cn":{"service:002":"鱼缸","service:002:property:002":"模式",' +
+        '"service:002:property:002:valuelist:000":"日光","service:002:action:001":"喂食"}}}}') as Record<string, Object>;
+      const page = parseMijiaSpecPageJson(raw);
+      const spec = parseMIoTSpecInstance(JSON.parse(JSON.stringify(page)) as Record<string, Object>);
+      const service = spec.services[0];
+      const controls = buildServiceControls(service);
+      expect(service.description).assertEqual('鱼缸');
+      expect(controls.length).assertEqual(3);
+      expect(controls[1].label).assertEqual('模式');
+      expect(controls[1].options[0]).assertEqual('日光');
+      expect(controls[1].optionValues[0]).assertEqual(7);
+      expect(controls[2].unit).assertEqual('°C');
+      const action = buildServiceActions(service)[0];
+      expect(action.label).assertEqual('喂食');
+      expect(action.argumentPiids[0]).assertEqual(5);
+      const arg = action.arguments[0];
+      expect(arg.options.join(',')).assertEqual('1份,2份,3份');
+      expect(actionInput(arg, 2)).assertEqual(2);
+      expect(actionInput(arg, 4) === undefined).assertTrue();
+      expect(actionInput(arg, undefined) === undefined).assertTrue();
+      arg.format = 'float';
+      arg.min = -3;
+      arg.max = 3;
+      arg.step = 0.5;
+      arg.options = [];
+      arg.optionValues = [];
+      expect(actionInput(arg, '-2.5')).assertEqual(-2.5);
+      expect(actionInput(arg, '-1.75') === undefined).assertTrue();
+      expect(actionInput(arg, '3.5') === undefined).assertTrue();
+    });
+
+    it('powerUsesRealServiceAndUnknownIsNotOff', 0, () => {
+      const raw = JSON.parse('{"type":"urn:miot-spec-v2:device:light:01:vendor:9","services":[' +
+        '{"iid":4,"type":"indicator-light","properties":[{"iid":1,"type":"on","format":"bool","access":["write"]}]},' +
+        '{"iid":2,"type":"urn:miot-spec-v2:service:light:02:vendor:1","properties":[' +
+        '{"iid":3,"type":"urn:miot-spec-v2:property:on:03:vendor:1","format":"bool","access":["read","write"]}]}]}') as Record<string, Object>;
+      const spec = parseMIoTSpecInstance(raw);
+      expect(spec.services[1].properties[0].name).assertEqual('on');
+      expect(findPrimaryPower(spec)?.siid).assertEqual(2);
+      spec.services.pop();
+      expect(findPrimaryPower(spec) === null).assertTrue();
+      expect(switchState('1')).assertTrue();
+      expect(switchState(0)).assertFalse();
+      expect(switchState(undefined) === undefined).assertTrue();
+    });
+
+    it('numericAndUnitFallbacks', 0, () => {
+      expect(numericInput('-1.25', 'float')).assertEqual(-1.25);
+      expect(numericInput('1.1', 'int') === undefined).assertTrue();
+      expect(numericInput(' ', 'int') === undefined).assertTrue();
+      expect(translateMiotText('fanLevel')).assertEqual(translateMiotText('fan-level'));
+      expect(translateMiotText('Level3')).assertEqual('3 挡');
+      expect(translateMiotUnit('kelvin')).assertEqual('K');
+    });
+
+    it('commandRequiresConfirmation', 0, async () => {
+      const accepted: Record<string, Object> = { 'code': 1 };
+      checkDeviceReply(accepted);
+      const rejected: Record<string, Object> = { 'code': -1 };
+      let errors = 0;
+      try {
+        checkDeviceReply(rejected);
+      } catch (err) {
+        errors++;
+      }
+      const bus = new DeviceEventBus();
+      let changes = 0;
+      bus.subscribe('property_changed', () => { changes++; });
+      const controller = new DeviceController(new WorkingTransport(), bus);
+      await controller.setProperty('did_1', 2, 1, true);
+      try {
+        await controller.callAction('did_1', 2, 1, []);
+      } catch (err) {
+        errors++;
+      }
+      expect(changes).assertEqual(1);
+      expect(errors).assertEqual(2);
     });
 
     it('calcGroupId', 0, () => {
@@ -246,6 +422,19 @@ export default function localUnitTest() {
       unsubscribe();
       bus.publish('property_changed', 'did_1', secondPayload);
       expect(count).assertEqual(1);
+    });
+
+    it('doNotRepeatAnActionAfterTimeout', 0, async () => {
+      const fallback = new WorkingTransport();
+      const controller = new DeviceController(new FailingTransport(), new DeviceEventBus(), fallback);
+      let failed = false;
+      try {
+        await controller.callAction('fish', 2, 1, [2]);
+      } catch (err) {
+        failed = true;
+      }
+      expect(failed).assertTrue();
+      expect(fallback.actionCalls).assertEqual(0);
     });
 
     it('deviceControllerFallback', 0, async () => {
@@ -312,6 +501,71 @@ export default function localUnitTest() {
         { key: 'b', value: 'x/y' }
       ]);
       expect(form).assertEqual('a=1%202&b=x%2Fy');
+    });
+
+    it('deviceControllerPreferLanAndFallback', 0, async () => {
+      const cloud = new WorkingTransport();
+      const lan = new FailingTransport();
+      const controller = new DeviceController(cloud, new DeviceEventBus(), lan, undefined, true);
+      const val = await controller.getProperty('did_1', 2, 1);
+      expect(val).assertEqual('ok');
+    });
+
+    it('xiaoyiUriParsing', 0, () => {
+      const smart = parseMijiaUri('mijia://smart');
+      expect(smart !== null).assertTrue();
+      expect(smart?.host).assertEqual('smart');
+
+      const zhijuSmart = parseMijiaUri('zhiju://lights-off');
+      expect(zhijuSmart !== null).assertTrue();
+      expect(zhijuSmart?.host).assertEqual('lights-off');
+
+      const dev = parseMijiaUri('zhiju://device?did=12345&power=toggle&name=%E5%90%B8%E9%A1%B6%E7%81%AF');
+      expect(dev !== null).assertTrue();
+      expect(dev?.host).assertEqual('device');
+      expect(dev?.params.get('did')).assertEqual('12345');
+      expect(dev?.params.get('power')).assertEqual('toggle');
+      expect(dev?.params.get('name')).assertEqual('吸顶灯');
+
+      expect(parseMijiaUri('https://example.com') === null).assertTrue();
+    });
+
+    it('deviceIconExtractionAndMissTtl', 0, () => {
+      const sampleHtml = '<script data-page="app" type="application/json">{"props":{"product":{"icon":"https://cdn.example.com/lamp.png"}}}</script>';
+      expect(extractProductIconUrl(sampleHtml)).assertEqual('https://cdn.example.com/lamp.png');
+      expect(extractProductIconUrl('<html></html>')).assertEqual('');
+
+      const now = 1_800_000_000_000;
+      expect(isIconMissExpired('__none__', now)).assertTrue();
+      expect(isIconMissExpired(`__none__:${now - 60_000}`, now)).assertFalse();
+      expect(isIconMissExpired(`__none__:${now - 25 * 60 * 60 * 1000}`, now)).assertTrue();
+      expect(isIconMissExpired('https://cdn.example.com/lamp.png', now)).assertFalse();
+    });
+
+    it('retryableReadUriWhitelist', 0, () => {
+      expect(isRetryableReadUri('/v2/homeroom/gethome_merged')).assertTrue();
+      expect(isRetryableReadUri('/miotspec/prop/get')).assertTrue();
+      expect(isRetryableReadUri('/miotspec/prop/set')).assertFalse();
+      expect(isRetryableReadUri('/miotspec/action')).assertFalse();
+      expect(isRetryableReadUri('/appgateway/miot/appsceneservice/AppSceneService/RunScene')).assertFalse();
+    });
+
+    it('customFontResolution', 0, () => {
+      expect(hasCjkText('米家智能鱼缸')).assertTrue();
+      expect(hasCjkText('MiHome 123')).assertFalse();
+      expect(resolveAppFontFamily('吸顶灯', 'system', 'MyZh', 'MyEn')).assertEqual('');
+      expect(resolveAppFontFamily('吸顶灯', 'custom', 'MyZh', 'MyEn')).assertEqual('MyZh');
+      expect(resolveAppFontFamily('Lamp', 'custom', 'MyZh', 'MyEn')).assertEqual('MyEn');
+    });
+
+    it('smartHoldingHandMapping', 0, () => {
+      expect(resolveHoldingHandState(1).side).assertEqual('left');
+      expect(resolveHoldingHandState(1).statusText).assertEqual('左手握持');
+      expect(resolveHoldingHandState(2).side).assertEqual('right');
+      expect(resolveHoldingHandState(3).side).assertEqual('right');
+      expect(resolveHoldingHandState(0).side).assertEqual('right');
+      expect(resolveOperatingHandState(1).side).assertEqual('left');
+      expect(resolveOperatingHandState(2).side).assertEqual('right');
     });
   });
 }

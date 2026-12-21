@@ -1,0 +1,273 @@
+/*
+ * 鸿米家（miha）— HarmonyOS NEXT native Xiaomi Home / MIoT control client.
+ *
+ * Copyright (C) 2026 鸿米家（miha）项目开发者
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+const widgetStorage = new LocalStorage();
+
+@Entry(widgetStorage)
+@Component
+struct WidgetCard {
+  @LocalStorageProp('homeName') homeName: string = '我的家庭';
+  @LocalStorageProp('onlineCount') onlineCount: number = 0;
+  @LocalStorageProp('totalCount') totalCount: number = 0;
+  @LocalStorageProp('isCompact') isCompact: boolean = false;
+  @LocalStorageProp('dev1Did') dev1Did: string = '';
+  @LocalStorageProp('dev1Name') dev1Name: string = '打开智居';
+  @LocalStorageProp('dev1Sub') dev1Sub: string = '点击查看设备';
+  @LocalStorageProp('dev1CanToggle') dev1CanToggle: boolean = false;
+  @LocalStorageProp('dev1IsOn') dev1IsOn: boolean = false;
+  @LocalStorageProp('dev2Did') dev2Did: string = '';
+  @LocalStorageProp('dev2Name') dev2Name: string = '';
+  @LocalStorageProp('dev2Sub') dev2Sub: string = '';
+  @LocalStorageProp('dev2CanToggle') dev2CanToggle: boolean = false;
+  @LocalStorageProp('dev2IsOn') dev2IsOn: boolean = false;
+
+  private openApp(deviceDid: string): void {
+    if (deviceDid.length > 0) {
+      postCardAction(this, {
+        action: 'router',
+        abilityName: 'EntryAbility',
+        params: {
+          message: 'open_device',
+          deviceDid: deviceDid
+        }
+      });
+    } else {
+      postCardAction(this, {
+        action: 'router',
+        abilityName: 'EntryAbility',
+        params: {
+          message: 'open_home'
+        }
+      });
+    }
+  }
+
+  private requestRefresh(): void {
+    postCardAction(this, {
+      action: 'message',
+      params: {
+        action: 'refresh'
+      }
+    });
+  }
+
+  private toggleDevice(deviceDid: string): void {
+    if (deviceDid.length === 0) {
+      return;
+    }
+    postCardAction(this, {
+      action: 'message',
+      params: {
+        action: 'toggle',
+        deviceDid: deviceDid
+      }
+    });
+  }
+
+  @Builder
+  powerToggleButton(deviceDid: string, isOn: boolean) {
+    Row() {
+      Text(isOn ? '开' : '关')
+        .fontSize(11)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(isOn ? '#FFFFFF' : '#556070')
+    }
+    .width(28)
+    .height(28)
+    .borderRadius(14)
+    .backgroundColor(isOn ? '#0A59F7' : '#1A000000')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.toggleDevice(deviceDid);
+    })
+  }
+
+  build() {
+    Column({ space: this.isCompact ? 8 : 10 }) {
+      Row({ space: 6 }) {
+        Image($r('app.media.home_mark'))
+          .width(18)
+          .height(18)
+          .borderRadius(5)
+          .objectFit(ImageFit.Cover)
+
+        Text(this.homeName)
+          .fontSize(this.isCompact ? 13 : 15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor('#FFFFFF')
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+
+        Text(this.isCompact ? `${this.onlineCount}/${this.totalCount}` : `${this.onlineCount}/${this.totalCount} 在线`)
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#FFFFFF')
+          .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+          .borderRadius(10)
+          .backgroundColor('#33FFFFFF')
+          .onClick(() => {
+            this.requestRefresh();
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.isCompact) {
+        Column({ space: 4 }) {
+          Row({ space: 6 }) {
+            Text(this.dev1Name)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#181C24')
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            if (this.dev1CanToggle) {
+              this.powerToggleButton(this.dev1Did, this.dev1IsOn)
+            }
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Row({ space: 4 }) {
+            Circle()
+              .width(6)
+              .height(6)
+              .fill(this.dev1IsOn ? '#10B981' : '#94A3B8')
+            Text(this.dev1Sub)
+              .fontSize(11)
+              .fontWeight(this.dev1IsOn ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.dev1IsOn ? '#059669' : '#7A8494')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding(10)
+        .borderRadius(14)
+        .backgroundColor('#F0FFFFFF')
+        .border({ width: 1, color: '#80FFFFFF' })
+        .alignItems(HorizontalAlign.Start)
+        .justifyContent(FlexAlign.SpaceBetween)
+        .onClick(() => {
+          this.openApp(this.dev1Did);
+        })
+      } else {
+        Row({ space: 8 }) {
+          Column({ space: 4 }) {
+            Row({ space: 6 }) {
+              Text(this.dev1Name)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#181C24')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              if (this.dev1CanToggle) {
+                this.powerToggleButton(this.dev1Did, this.dev1IsOn)
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 4 }) {
+              Circle()
+                .width(6)
+                .height(6)
+                .fill(this.dev1IsOn ? '#10B981' : '#94A3B8')
+              Text(this.dev1Sub)
+                .fontSize(11)
+                .fontWeight(this.dev1IsOn ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.dev1IsOn ? '#059669' : '#7A8494')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .layoutWeight(1)
+          .height('100%')
+          .padding(10)
+          .borderRadius(14)
+          .backgroundColor('#F0FFFFFF')
+          .border({ width: 1, color: '#80FFFFFF' })
+          .alignItems(HorizontalAlign.Start)
+          .justifyContent(FlexAlign.SpaceBetween)
+          .onClick(() => {
+            this.openApp(this.dev1Did);
+          })
+
+          if (this.dev2Name.length > 0) {
+            Column({ space: 4 }) {
+              Row({ space: 6 }) {
+                Text(this.dev2Name)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#181C24')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                if (this.dev2CanToggle) {
+                  this.powerToggleButton(this.dev2Did, this.dev2IsOn)
+                }
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              Row({ space: 4 }) {
+                Circle()
+                  .width(6)
+                  .height(6)
+                  .fill(this.dev2IsOn ? '#10B981' : '#94A3B8')
+                Text(this.dev2Sub)
+                  .fontSize(11)
+                  .fontWeight(this.dev2IsOn ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.dev2IsOn ? '#059669' : '#7A8494')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+            }
+            .layoutWeight(1)
+            .height('100%')
+            .padding(10)
+            .borderRadius(14)
+            .backgroundColor('#F0FFFFFF')
+            .border({ width: 1, color: '#80FFFFFF' })
+            .alignItems(HorizontalAlign.Start)
+            .justifyContent(FlexAlign.SpaceBetween)
+            .onClick(() => {
+              this.openApp(this.dev2Did);
+            })
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding(this.isCompact ? 12 : 14)
+    .linearGradient({
+      angle: 145,
+      colors: [['#4585C2', 0.0], ['#6BA8D9', 0.65], ['#8AC2E8', 1.0]]
+    })
+    .onClick(() => {
+      this.openApp('');
+    })
+  }
+}

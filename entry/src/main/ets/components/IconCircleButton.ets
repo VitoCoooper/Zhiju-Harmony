@@ -19,17 +19,24 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { HwColor } from '../utils/DesignTokens';
+
 @Component
 export struct IconCircleButton {
   @Prop buttonSize: number = 40;
   @Prop iconSize: number = 20;
   @Prop buttonEnabled: boolean = true;
   @Prop @Watch('handleSpinningChange') spinning: boolean = false;
-  @Prop tint: string = '#182431';
+  @Prop tint: string = '';
+  @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @State spinAngle: number = 0;
   symbol: Resource = $r('sys.symbol.house');
   onAction: () => void = (): void => {
   };
+
+  private resolvedTint(): string {
+    return this.tint.length > 0 ? this.tint : HwColor.textPrimary;
+  }
 
   private handleSpinningChange(): void {
     if (!this.spinning) {
@@ -42,7 +49,7 @@ export struct IconCircleButton {
       if (this.spinning) {
         SymbolGlyph(this.symbol)
           .fontSize(this.iconSize)
-          .fontColor([this.tint])
+          .fontColor([this.resolvedTint()])
           .rotate({ z: 1, angle: this.spinAngle })
           .animation({
             duration: 900,
@@ -56,12 +63,12 @@ export struct IconCircleButton {
       } else {
         SymbolGlyph(this.symbol)
           .fontSize(this.iconSize)
-          .fontColor([this.tint])
+          .fontColor([this.resolvedTint()])
       }
     }
     .width(this.buttonSize)
     .height(this.buttonSize)
-    .backgroundColor('#14000000')
+    .backgroundColor(this.isDarkMode ? '#1AFFFFFF' : '#0F000000')
     .enabled(this.buttonEnabled)
     .onClick(() => {
       this.onAction();

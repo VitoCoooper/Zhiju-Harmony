@@ -65,7 +65,7 @@ export class CloudDeviceTransport implements SelectableDeviceTransport {
     if (results.length === 0) {
       return undefined;
     }
-    return results[0].value;
+    return results[0];
   }
 
   async callAction(did: string, siid: number, aiid: number, inList: Object[]): Promise<Record<string, Object> | undefined> {

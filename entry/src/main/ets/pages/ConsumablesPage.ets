@@ -19,7 +19,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { router } from '@kit.ArkUI';
+import { translateMiotText } from '../components/CapabilityRenderer';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
@@ -39,21 +40,7 @@ struct ConsumablesPage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -110,6 +97,9 @@ struct ConsumablesPage {
       const usable: MijiaConsumableItem[] = [];
       for (let i = 0; i < result.length; i++) {
         if (result[i].details.length > 0) {
+          for (const detail of result[i].details) {
+            detail.name = translateMiotText(detail.name);
+          }
           usable.push(result[i]);
         }
       }
@@ -132,13 +122,13 @@ struct ConsumablesPage {
   }
 
   private detailColor(percent: number): ResourceColor {
-    if (percent >= 0 && percent < 20) {
-      return HwColor.danger;
+    if (percent >= 0 && percent < 15) {
+      return '#EF4444';
     }
-    if (percent >= 0 && percent < 50) {
-      return '#FFB340';
+    if (percent >= 0 && percent < 30) {
+      return '#F59E0B';
     }
-    return HwColor.primary;
+    return '#10B981';
   }
 
   @Builder
@@ -149,7 +139,7 @@ struct ConsumablesPage {
           .fontFamily(this.appFontFamily(detail.name))
           .fontWeight(this.appFontWeight())
           .fontSize(14)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -177,10 +167,10 @@ struct ConsumablesPage {
       if (detail.percent >= 0) {
         Progress({ value: Math.max(0, Math.min(100, detail.percent)), total: 100, type: ProgressType.Linear })
           .width('100%')
-          .height(8)
+          .height(6)
           .color(this.detailColor(detail.percent))
-          .backgroundColor('#24FFFFFF')
-          .borderRadius(4)
+          .backgroundColor(this.isDarkMode ? '#293545' : '#E5EDF5')
+          .style({ strokeWidth: 6 })
       }
     }
     .width('100%')
@@ -191,15 +181,16 @@ struct ConsumablesPage {
   consumableCard(item: MijiaConsumableItem) {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
-        SymbolGlyph($r('sys.symbol.leaf'))
-          .fontSize(18)
-          .fontColor([Color.White])
+        Image($r('app.media.ic_mine_consumable'))
+          .width(20)
+          .height(20)
+          .objectFit(ImageFit.Contain)
         Text(item.name.length > 0 ? item.name : item.model)
           .fontFamily(this.appFontFamily(item.name.length > 0 ? item.name : item.model))
           .fontWeight(this.appFontWeight())
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
@@ -213,7 +204,7 @@ struct ConsumablesPage {
       .alignItems(VerticalAlign.Center)
 
       Divider()
-        .color('#24FFFFFF')
+        .color('#1A8090A0')
 
       ForEach(item.details, (detail: MijiaConsumableDetail) => {
         this.consumableDetailRow(detail)
@@ -224,7 +215,6 @@ struct ConsumablesPage {
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
     .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
     .clip(true)
   }
 
@@ -259,9 +249,11 @@ struct ConsumablesPage {
               }
               if (!this.loading && this.errorMessage.length === 0 && this.items.length === 0) {
                 Column({ space: 8 }) {
-                  SymbolGlyph($r('sys.symbol.leaf'))
-                    .fontSize(30)
-                    .fontColor([HwColor.textSecondary])
+                  Image($r('app.media.ic_mine_consumable'))
+                    .width(34)
+                    .height(34)
+                    .objectFit(ImageFit.Contain)
+                    .opacity(0.85)
                   Text('暂无耗材信息')
                     .fontFamily(this.appFontFamily('暂无耗材信息'))
                     .fontWeight(this.appFontWeight())
@@ -307,11 +299,10 @@ struct ConsumablesPage {
       Row() {
         IconCircleButton({
           symbol: $r('sys.symbol.chevron_left'),
-          tint: '#FFFFFF',
           buttonSize: 40,
           iconSize: 20,
           onAction: (): void => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('耗材中心')
@@ -324,7 +315,6 @@ struct ConsumablesPage {
         Blank()
         IconCircleButton({
           symbol: $r('sys.symbol.arrow_counterclockwise'),
-          tint: '#FFFFFF',
           buttonSize: 40,
           iconSize: 20,
           buttonEnabled: !this.refreshing,
@@ -337,18 +327,14 @@ struct ConsumablesPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDarkMode ? HwColor.backgroundDark : HwColor.background)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

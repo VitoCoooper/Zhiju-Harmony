@@ -19,8 +19,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { userMessage } from '../models/XiaomiErrors';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { common } from '@kit.AbilityKit';
-import { router } from '@kit.ArkUI';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
@@ -61,21 +62,7 @@ struct RoomsPage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -127,7 +114,7 @@ struct RoomsPage {
     }
     this.errorMessage = '';
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
       const deviceMap = JSON.parse(snapshot.devicesJson) as Record<string, XiaomiDevice>;
       const entries: RoomDeviceEntry[] = [];
@@ -149,7 +136,7 @@ struct RoomsPage {
       });
       this.devices = entries;
     } catch (err) {
-      this.errorMessage = err instanceof Error ? err.message : '设备加载失败';
+      this.errorMessage = userMessage(err as Error, '设备加载失败');
     } finally {
       if (!silent) {
         this.loading = false;
@@ -164,7 +151,7 @@ struct RoomsPage {
 
   async loadHomes(): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
       const homes = JSON.parse(snapshot.homesJson) as XiaomiHome[];
       this.homes = homes;
@@ -452,7 +439,10 @@ struct RoomsPage {
     this.floorDraft = '';
     this.roomNameDraft = '';
     this.showAddRoomSheet = false;
-    this.getUIContext().getPromptAction().showToast({ message: '房间已创建' });
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: '房间已创建' });
+    } catch (_err) {
+    }
   }
 
   confirmDeleteRoom(): void {
@@ -489,7 +479,10 @@ struct RoomsPage {
     this.rooms = next;
     this.selectedRoomId = '';
     this.showRoomSheet = false;
-    this.getUIContext().getPromptAction().showToast({ message: '房间已删除' });
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: '房间已删除' });
+    } catch (_err) {
+    }
   }
 
   @Builder
@@ -501,7 +494,7 @@ struct RoomsPage {
           .fontWeight(this.appFontWeight())
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.latestRoomCountText(room.id))
@@ -520,7 +513,6 @@ struct RoomsPage {
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
     .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
     .clip(true)
     .hoverEffect(HoverEffect.Highlight)
     .onClick(() => {
@@ -536,7 +528,7 @@ struct RoomsPage {
           .fontFamily(this.appFontFamily(device.name))
           .fontWeight(this.appFontWeight())
           .fontSize(15)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (device.location.length > 0) {
@@ -564,7 +556,6 @@ struct RoomsPage {
     .padding(HwSpace.md)
     .borderRadius(HwRadius.control)
     .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
     .clip(true)
     .onClick(() => {
       this.confirmRemoveDevice(device);
@@ -637,7 +628,6 @@ struct RoomsPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(MijiaOverviewCardValue)
           .backgroundColor(MijiaOverviewCard)
-          .border({ width: 1, color: '#24FFFFFF' })
           .layoutWeight(1)
           .onClick(() => {
             this.openAddDevicesSheet();
@@ -654,7 +644,6 @@ struct RoomsPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(HwColor.danger)
           .backgroundColor(MijiaOverviewCard)
-          .border({ width: 1, color: '#24FFFFFF' })
           .layoutWeight(1)
           .onClick(() => {
             this.confirmDeleteRoom();
@@ -677,7 +666,7 @@ struct RoomsPage {
           .fontFamily(this.appFontFamily(device.name))
           .fontWeight(this.appFontWeight())
           .fontSize(15)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (device.location.length > 0) {
@@ -717,7 +706,6 @@ struct RoomsPage {
     .padding(HwSpace.md)
     .borderRadius(HwRadius.control)
     .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
     .clip(true)
     .onClick(() => {
       this.toggleDeviceSelection(device.did);
@@ -870,7 +858,6 @@ struct RoomsPage {
             .placeholderColor(MijiaOverviewCardText)
             .backgroundColor(MijiaOverviewCard)
             .borderRadius(HwRadius.control)
-            .border({ width: 1, color: '#24FFFFFF' })
             .clip(true)
             .padding({ left: HwSpace.md, right: HwSpace.md })
             .onChange((text: string) => {
@@ -893,7 +880,6 @@ struct RoomsPage {
             .fontColor(HwColor.textPrimary)
             .placeholderColor(HwColor.textSecondary)
             .backgroundColor(MijiaOverviewCard)
-            .border({ width: 1, color: '#24FFFFFF' })
             .borderRadius(HwRadius.control)
             .clip(true)
             .padding({ left: HwSpace.md, right: HwSpace.md })
@@ -915,7 +901,6 @@ struct RoomsPage {
           .fontWeight(FontWeight.Medium)
           .fontColor(MijiaOverviewCardValue)
           .backgroundColor(MijiaOverviewCard)
-          .border({ width: 1, color: '#24FFFFFF' })
           .enabled(this.floorDraft.trim().length > 0 && this.roomNameDraft.trim().length > 0)
           .opacity(this.floorDraft.trim().length > 0 && this.roomNameDraft.trim().length > 0 ? 1 : 0.4)
           .onClick(() => {
@@ -972,7 +957,7 @@ struct RoomsPage {
                     .fontFamily(this.appFontFamily('添加房间'))
                     .fontWeight(this.appFontWeight())
                     .fontSize(15)
-                    .fontColor(Color.White)
+                    .fontColor(HwColor.textPrimary)
                     .layoutWeight(1)
                   SymbolGlyph($r('sys.symbol.chevron_right'))
                     .fontSize(16)
@@ -982,7 +967,6 @@ struct RoomsPage {
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
                 .backgroundColor(MijiaOverviewCard)
-                .border({ width: 1, color: '#24FFFFFF' })
                 .clip(true)
                 .onClick(() => {
                   this.showAddRoomSheet = true;
@@ -1016,11 +1000,10 @@ struct RoomsPage {
       Row() {
         IconCircleButton({
           symbol: $r('sys.symbol.chevron_left'),
-          tint: '#FFFFFF',
           buttonSize: 40,
           iconSize: 20,
           onAction: (): void => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('房间')
@@ -1029,13 +1012,12 @@ struct RoomsPage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
         if (this.rooms.length > 0) {
           Column() {
             IconCircleButton({
               symbol: $r('sys.symbol.plus'),
-              tint: '#FFFFFF',
               buttonSize: 40,
               iconSize: 20,
               onAction: (): void => {
@@ -1054,11 +1036,7 @@ struct RoomsPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor(HwColor.background)
     }
     .width('100%')
     .height('100%')
@@ -1074,7 +1052,7 @@ struct RoomsPage {
       }
     })
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

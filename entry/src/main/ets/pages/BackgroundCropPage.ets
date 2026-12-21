@@ -19,7 +19,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { router, display } from '@kit.ArkUI';
+import { userMessage } from '../models/XiaomiErrors';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
+import { display } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -38,21 +40,7 @@ struct BackgroundCropPage {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
-  }
-
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
@@ -86,11 +74,14 @@ struct BackgroundCropPage {
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('背景裁剪页');
-    const params = router.getParams() as Record<string, Object>;
-    this.sourceUri = String(params['sourceUri'] ?? '');
-    const screen = display.getDefaultDisplaySync();
-    if (screen.width > 0 && screen.height > 0) {
-      this.cropAspectRatio = screen.width / screen.height;
+    const params = this.getUIContext().getRouter().getParams() as Record<string, Object> | undefined;
+    this.sourceUri = params !== undefined ? String(params['sourceUri'] ?? '') : '';
+    try {
+      const screen = display.getDefaultDisplaySync();
+      if (screen.width > 0 && screen.height > 0) {
+        this.cropAspectRatio = screen.width / screen.height;
+      }
+    } catch (_err) {
     }
     this.resolveImageInfo();
   }
@@ -284,7 +275,7 @@ struct BackgroundCropPage {
         format: 'image/jpeg',
         quality: 95
       });
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const destPath = `${context.filesDir}/background_image_${Date.now()}`;
       const file = await fs.open(destPath,
         fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
@@ -295,9 +286,9 @@ struct BackgroundCropPage {
       AppSettingsStore.setString('backgroundImage', uri);
       AppStorage.setOrCreate('backgroundImage', uri);
       await this.closeResolvedSource();
-      router.back();
+      this.getUIContext().getRouter().back();
     } catch (err) {
-      this.errorMessage = err instanceof Error ? err.message : '裁剪保存失败';
+      this.errorMessage = userMessage(err as Error, '裁剪保存失败');
       await this.closeResolvedSource();
     } finally {
       this.saving = false;
@@ -311,7 +302,7 @@ struct BackgroundCropPage {
           symbol: $r('sys.symbol.chevron_left'),
           tint: '#FFFFFF',
           onAction: () => {
-            router.back();
+            this.getUIContext().getRouter().back();
           }
         })
         Text('裁剪背景')
@@ -425,7 +416,7 @@ struct BackgroundCropPage {
     .backgroundColor(HwColor.background)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      router.back();
+      this.getUIContext().getRouter().back();
     })
   }
 }

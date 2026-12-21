@@ -24,10 +24,15 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { uiAppearance, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { xiaomiOAuthSession } from '../services/XiaomiOAuthSession';
+import { xiaoyiActionService, XiaoyiActionResult } from '../services/XiaoyiActionService';
 import { DeviceNotificationService } from '../services/DeviceNotificationService';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
+import { WidgetSyncService } from '../services/WidgetSyncService';
+import { holdingHandService } from '../services/HoldingHandService';
+import { HarmonyShareService } from '../services/HarmonyShareService';
+import { describeSystemMaterialStatus } from '../utils/SystemMaterial';
 import { loadCustomFonts } from '../utils/CustomFonts';
 import { applyAppTheme } from '../utils/DesignTokens';
 
@@ -38,7 +43,6 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     AppSettingsStore.init(this.context);
-    this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     FeedbackLogService.init(this.context);
     const hideOfflineDevices = AppSettingsStore.getBoolean('hideOfflineDevices', false);
     const selectedHomeId = AppSettingsStore.getString('selectedHomeId', '');
@@ -52,6 +56,8 @@ export default class EntryAbility extends UIAbility {
     const infoExcludedDevices = AppSettingsStore.getStringArray('infoExcludedDevices', []);
     const infoShowMoreContent = AppSettingsStore.getBoolean('infoShowMoreContent', true);
     const showOverviewCards = AppSettingsStore.getBoolean('showOverviewCards', true);
+    const preferLanControl = AppSettingsStore.getBoolean('preferLanControl', false);
+    const harmonyShareEnabled = AppSettingsStore.getBoolean('harmonyShareEnabled', true);
     const sortDevicesByRoom = AppSettingsStore.getBoolean('sortDevicesByRoom', false);
     const fontMode = AppSettingsStore.getString('fontMode', 'system');
     const fontFamilyEn = AppSettingsStore.getString('fontFamilyEn', 'system');
@@ -61,6 +67,8 @@ export default class EntryAbility extends UIAbility {
     const fontWeightMode = AppSettingsStore.getString('fontWeightMode', 'system');
     const fontWeightValue = AppSettingsStore.getNumber('fontWeightValue', 400);
     const immersiveLightEnabled = AppSettingsStore.getBoolean('immersiveLightEnabled', true);
+    const glassCardEnabled = AppSettingsStore.getBoolean('glassCardEnabled', true);
+    const smartHoldingEnabled = AppSettingsStore.getBoolean('smartHoldingEnabled', true);
     const cardsFromTop = AppSettingsStore.getBoolean('cardsFromTop', true);
     let homeSmoothSwitch = AppSettingsStore.getBoolean('homeSmoothSwitch', false);
     const customFonts = AppSettingsStore.getStringArray('customFonts', []);
@@ -88,6 +96,8 @@ export default class EntryAbility extends UIAbility {
     }
     AppStorage.setOrCreate('hideOfflineDevices', hideOfflineDevices);
     AppStorage.setOrCreate('showOverviewCards', showOverviewCards);
+    AppStorage.setOrCreate('preferLanControl', preferLanControl);
+    AppStorage.setOrCreate('harmonyShareEnabled', harmonyShareEnabled);
     AppStorage.setOrCreate('selectedHomeId', selectedHomeId);
     AppStorage.setOrCreate('selectedHomeName', selectedHomeName);
     AppStorage.setOrCreate('backgroundImage', backgroundImage);
@@ -110,10 +120,19 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('fontWeightMode', fontWeightMode);
     AppStorage.setOrCreate('fontWeightValue', fontWeightValue);
     AppStorage.setOrCreate('immersiveLightEnabled', immersiveLightEnabled);
+    AppStorage.setOrCreate('glassCardEnabled', glassCardEnabled);
+    AppStorage.setOrCreate('smartHoldingEnabled', smartHoldingEnabled);
+    AppStorage.setOrCreate('holdingHandSide', 'right');
+    AppStorage.setOrCreate('holdingHandStatusText', smartHoldingEnabled ? '自动识别中' : '已关闭');
     AppStorage.setOrCreate('cardsFromTop', cardsFromTop);
     AppStorage.setOrCreate('homeSmoothSwitch', homeSmoothSwitch);
     AppStorage.setOrCreate('customFonts', customFonts);
     const darkModeEnabled = AppSettingsStore.getBoolean('darkModeEnabled', false);
+    try {
+      this.context.getApplicationContext().setColorMode(darkModeEnabled ?
+        ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+    } catch (_err) {
+    }
     applyAppTheme(darkModeEnabled);
     const fontSizeScaleMode = AppStorage.get<string>('fontSizeMode') as string;
     const fontSizeScaleValue = AppStorage.get<number>('fontSizeValue') as number;
@@ -142,11 +161,46 @@ export default class EntryAbility extends UIAbility {
     FeedbackLogService.recordOperation('SYSTEM', '应用启动 onCreate');
     const notificationService = new DeviceNotificationService(xiaomiDataService.getEventBus());
     notificationService.start();
-    // 冷启动经通知点入时，解析 want 中的设备 did 供首页直达详情
+    holdingHandService.setEnabled(smartHoldingEnabled);
+    // 冷启动经通知点入或小艺/快捷方式唤起时，解析 want 动作
     this.handleNotificationWant(want);
+    this.handleActionWant(want);
   }
 
-  /** 解析通知 wantAgent 携带的设备 did，写入 AppStorage 由首页消费 */
+  /** 解析 zhiju:// 与 mijia:// 指令链接（小艺快捷指令 / 桌面快捷方式） */
+  private handleActionWant(want: Want): void {
+    const uri = want.uri;
+    if (typeof uri !== 'string') {
+      return;
+    }
+    const lower = uri.toLowerCase();
+    if (!lower.startsWith('zhiju://') && !lower.startsWith('mijia://')) {
+      return;
+    }
+    xiaoyiActionService.executeUri(uri, this.context).then((res: XiaoyiActionResult): void => {
+      if (res.openDid !== undefined && res.openDid.length > 0) {
+        AppStorage.setOrCreate('pendingDeviceDetailDid', res.openDid);
+      }
+      if (res.openTab !== undefined && res.openTab >= 0) {
+        AppStorage.setOrCreate('pendingHomeTab', res.openTab);
+      }
+      if (res.message.length > 0) {
+        if (this.mainWindow !== null) {
+          try {
+            this.mainWindow.getUIContext().getPromptAction().showToast({ message: res.message });
+          } catch (_err) {
+            AppStorage.setOrCreate('pendingActionToast', res.message);
+          }
+        } else {
+          AppStorage.setOrCreate('pendingActionToast', res.message);
+        }
+      }
+    }).catch((err: Error): void => {
+      hilog.error(DOMAIN, 'testTag', 'handleActionWant failed, %{public}s', err.message);
+    });
+  }
+
+  /** 解析通知 / 桌面卡片携带的设备 did，写入 AppStorage 由首页消费 */
   private handleNotificationWant(want: Want): void {
     try {
       const params = want.parameters;
@@ -156,14 +210,30 @@ export default class EntryAbility extends UIAbility {
       const raw: Object | undefined = params['deviceDid'];
       if (typeof raw === 'string' && (raw as string).length > 0) {
         AppStorage.setOrCreate('pendingDeviceDetailDid', raw as string);
+        return;
       }
-    } catch (err) {
+      // 桌面卡片 router 动作会把 params 序列化成字符串放在 parameters['params']
+      const cardParamsRaw: Object | undefined = params['params'];
+      if (typeof cardParamsRaw === 'string' && (cardParamsRaw as string).length > 0) {
+        const parsed = JSON.parse(cardParamsRaw as string) as Record<string, Object>;
+        const cardDid: Object | undefined = parsed['deviceDid'];
+        if (typeof cardDid === 'string' && (cardDid as string).length > 0) {
+          AppStorage.setOrCreate('pendingDeviceDetailDid', cardDid as string);
+        }
+        const cardTab: Object | undefined = parsed['openTab'];
+        if (typeof cardTab === 'number' && (cardTab as number) >= 0) {
+          AppStorage.setOrCreate('pendingHomeTab', cardTab as number);
+        }
+      }
+    } catch (_err) {
     }
   }
 
   onDestroy(): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
     FeedbackLogService.recordOperation('SYSTEM', '应用退出 onDestroy');
+    holdingHandService.stop();
+    HarmonyShareService.stopListening();
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
@@ -176,7 +246,13 @@ export default class EntryAbility extends UIAbility {
       hilog.warn(DOMAIN, 'testTag', 'load custom fonts failed');
     }
 
-    const mainWindow = windowStage.getMainWindowSync();
+    let mainWindow: window.Window;
+    try {
+      mainWindow = windowStage.getMainWindowSync();
+    } catch (err) {
+      hilog.error(DOMAIN, 'testTag', 'getMainWindowSync failed, %{public}s', (err as Error).message);
+      return;
+    }
     this.mainWindow = mainWindow;
     mainWindow.setWindowLayoutFullScreen(true).catch((err: Error) => {
       hilog.error(DOMAIN, 'testTag', 'setWindowLayoutFullScreen failed, %{public}s', err.message);
@@ -197,6 +273,7 @@ export default class EntryAbility extends UIAbility {
           return;
         }
         hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+      hilog.info(DOMAIN, 'testTag', 'UIMaterial status: %{public}s', describeSystemMaterialStatus());
         // 窗口就绪后再设置背景色，避免窗口状态异常导致 JsError 崩溃
         try {
           mainWindow.setWindowBackgroundColor('#DCEAF8');
@@ -277,8 +354,9 @@ export default class EntryAbility extends UIAbility {
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onNewWant');
-    // 热启动经通知点入时同样解析设备 did
+    // 热启动经通知点入或小艺/快捷方式唤起时同样解析
     this.handleNotificationWant(want);
+    this.handleActionWant(want);
     xiaomiOAuthSession.handleCallback(want).catch((err: Error) => {
       hilog.error(DOMAIN, 'testTag', 'oauth callback error, %{public}s', err.message);
     });
@@ -301,11 +379,16 @@ export default class EntryAbility extends UIAbility {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
     FeedbackLogService.recordOperation('SYSTEM', '应用回到前台 onForeground');
+    if (AppStorage.get<boolean>('smartHoldingEnabled') === true) {
+      holdingHandService.start();
+    }
   }
 
   onBackground(): void {
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
     FeedbackLogService.recordOperation('SYSTEM', '应用退到后台 onBackground');
+    holdingHandService.stop();
+    WidgetSyncService.refreshAllWidgets(this.context);
   }
 }
