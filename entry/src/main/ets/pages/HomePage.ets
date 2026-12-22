@@ -282,6 +282,10 @@ struct HomePage {
       if (power?.siid === prop.siid && power.piid === prop.piid) {
         this.updateQuickState(event.did, switchState(prop.value));
         this.persistQuickPowerStates();
+        try {
+          WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+        } catch (_err) {
+        }
       }
     });
     this.loadData(true).then(() => {
@@ -883,10 +887,17 @@ struct HomePage {
           if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
             this.updateFilteredDevices();
           }
+          this.syncOnDevicesFromQuickStates();
         }
       }
       this.lastQuickRefreshAt = Date.now();
       this.persistQuickPowerStates();
+      if (params.length > 0) {
+        try {
+          WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+        } catch (_err) {
+        }
+      }
     } finally {
       this.quickRefreshInFlight = false;
     }
@@ -905,6 +916,58 @@ struct HomePage {
       next[did] = value;
     }
     this.quickPowerStates = next;
+    if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
+      this.updateFilteredDevices();
+    }
+    this.syncOnDeviceEntry(did, value);
+  }
+
+  private syncOnDeviceEntry(did: string, value: boolean | undefined): void {
+    if (this.isDeviceExcluded(did)) {
+      return;
+    }
+    const existingIdx = this.onDevices.findIndex((entry: InfoDeviceEntry): boolean => entry.did === did);
+    if (value === true && existingIdx < 0) {
+      const device = this.allVisibleDevices.find((d: XiaomiDevice): boolean => d.did === did);
+      if (device !== undefined && device.online) {
+        const next = this.onDevices.slice();
+        next.push({
+          did: device.did,
+          name: device.name,
+          roomName: device.roomName,
+          valueText: '开启'
+        });
+        this.onDevices = next;
+        this.onDeviceCount = next.length;
+      }
+    } else if (value === false && existingIdx >= 0) {
+      const next = this.onDevices.filter((entry: InfoDeviceEntry): boolean => entry.did !== did);
+      this.onDevices = next;
+      this.onDeviceCount = next.length;
+    }
+  }
+
+  private syncOnDevicesFromQuickStates(): void {
+    if (this.infoDeviceCount === 0 && this.onDevices.length === 0) {
+      return;
+    }
+    const next: InfoDeviceEntry[] = [];
+    for (let i = 0; i < this.allVisibleDevices.length; i++) {
+      const device = this.allVisibleDevices[i];
+      if (!device.online || this.isDeviceExcluded(device.did)) {
+        continue;
+      }
+      if (this.confirmedPower.has(device.did) && this.quickPowerStates[device.did] === true) {
+        next.push({
+          did: device.did,
+          name: device.name,
+          roomName: device.roomName,
+          valueText: '开启'
+        });
+      }
+    }
+    this.onDevices = next;
+    this.onDeviceCount = next.length;
   }
 
   async refreshQuickSwitchState(device: XiaomiDevice, power: AlertPropertyInfo): Promise<void> {

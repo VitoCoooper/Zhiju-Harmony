@@ -43,6 +43,7 @@ import { celsiusToFahrenheit, isCelsiusUnit } from '../utils/TemperatureDisplay'
 import { PropertyControl } from '../components/PropertyControl';
 import { DeviceController } from '../controllers/DeviceController';
 import { DevicePropertyParam, DevicePropertyResult } from '../controllers/DeviceTransport';
+import { DeviceEvent } from '../events/DeviceEventBus';
 import { MIoTSpecInstance } from '../models/MIotSpecModels';
 import { routerAddress, XiaomiDevice, XiaomiHome } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
@@ -70,6 +71,11 @@ import {
 interface PropertyValueState {
   key: string;
   value: Object | undefined;
+}
+
+interface RecentWriteState {
+  value: Object;
+  at: number;
 }
 
 interface DeviceControlSection {
@@ -153,6 +159,12 @@ export struct DeviceDetailPage {
   @State lightModes: TankMode[] = [];
   private propertyWriteVersion: number = 0;
   private propertyWriteVersions: Map<string, number> = new Map();
+  private recentWrites: Map<string, RecentWriteState> = new Map();
+  private postWriteRefreshTimer: number = -1;
+  private pendingSilentRefresh: boolean = false;
+  private isPageAlive: boolean = false;
+  private powerCandidates: PropertyCandidate[] = [];
+  private unsubscribeProperty?: () => void;
   @State writingProperties: string[] = [];
   @State loading: boolean = true;
   @State refreshing: boolean = false;
@@ -305,12 +317,58 @@ export struct DeviceDetailPage {
   }
 
   aboutToAppear(): void {
+    this.isPageAlive = true;
     FeedbackLogService.setCurrentPage('设备详情页');
+    this.unsubscribeProperty = xiaomiDataService.getEventBus().subscribe('property_changed', (event: DeviceEvent) => {
+      if (!this.isPageAlive || event.did !== this.did) {
+        return;
+      }
+      const prop = event.payload as DevicePropertyResult;
+      const key = `${prop.siid}.${prop.piid}`;
+      if (this.writingProperties.includes(key)) {
+        return;
+      }
+      if (this.controls.concat(this.extendedControls).some((c: PropertyControlDescriptor) =>
+        `${c.siid}.${c.piid}` === key)) {
+        this.updateValueState(key, prop.value);
+        this.syncDeviceHarmonyShare();
+      }
+    });
     this.loadDevice();
   }
 
   aboutToDisappear(): void {
+    this.isPageAlive = false;
+    this.clearPostWriteRefreshTimer();
+    this.unsubscribeProperty?.();
+    this.unsubscribeProperty = undefined;
     HarmonyShareService.setPayload(null);
+  }
+
+  private clearPostWriteRefreshTimer(): void {
+    if (this.postWriteRefreshTimer >= 0) {
+      clearTimeout(this.postWriteRefreshTimer);
+      this.postWriteRefreshTimer = -1;
+    }
+  }
+
+  private schedulePostWriteRefresh(followUpDelayMs: number = 700, immediate: boolean = true): void {
+    this.clearPostWriteRefreshTimer();
+    if (!this.isPageAlive || this.offline || this.controller === null) {
+      return;
+    }
+    if (immediate) {
+      this.refreshValues(true);
+    }
+    if (followUpDelayMs > 0) {
+      this.postWriteRefreshTimer = setTimeout(() => {
+        this.postWriteRefreshTimer = -1;
+        if (!this.isPageAlive || this.offline || this.controller === null) {
+          return;
+        }
+        this.refreshValues(true);
+      }, followUpDelayMs);
+    }
   }
 
   private buildDeviceSharePayload(): SmartSharePayload {
@@ -610,13 +668,18 @@ export struct DeviceDetailPage {
     this.refreshValues();
   }
 
-  async refreshValues(): Promise<void> {
+  async refreshValues(silent: boolean = false): Promise<void> {
     if (this.refreshInFlight) {
+      if (silent) {
+        this.pendingSilentRefresh = true;
+      }
       return;
     }
     this.refreshInFlight = true;
-    this.errorMessage = '';
-    this.refreshing = true;
+    if (!silent) {
+      this.errorMessage = '';
+      this.refreshing = true;
+    }
     try {
       if (this.controller === null || this.offline) {
         return;
@@ -639,18 +702,33 @@ export struct DeviceDetailPage {
       }
       const readVersion = this.propertyWriteVersion;
       const results: DevicePropertyResult[] = await this.controller.getProperties(this.did, params);
+      if (!this.isPageAlive) {
+        return;
+      }
       const valueMap = new Map<string, Object | undefined>();
       for (let i = 0; i < results.length; i++) {
         valueMap.set(`${results[i].siid}.${results[i].piid}`, results[i].value);
       }
       const newValues: PropertyValueState[] = [];
+      const now = Date.now();
       for (let i = 0; i < allControls.length; i++) {
         const control = allControls[i];
         const key = `${control.siid}.${control.piid}`;
+        const serverValue = valueMap.get(key);
+        const recent = this.recentWrites.get(key);
+        let guardRecent = false;
+        if (recent !== undefined) {
+          if (serverValue === recent.value || now - recent.at > 2000) {
+            this.recentWrites.delete(key);
+          } else {
+            guardRecent = true;
+          }
+        }
         const keepCurrent = this.writingProperties.includes(key) ||
-          (this.propertyWriteVersions.get(key) ?? 0) > readVersion;
+          (this.propertyWriteVersions.get(key) ?? 0) > readVersion ||
+          guardRecent;
         newValues.push({ key: key, value: keepCurrent || !control.readable
-          ? this.getValue(control) : valueMap.get(key) });
+          ? this.getValue(control) : serverValue });
       }
       this.values = newValues;
       if (this.device?.model === 'hfjh.fishbowl.m100') {
@@ -659,15 +737,27 @@ export struct DeviceDetailPage {
           this.lightModes = tankModes(valueMap.get('4.1'), mode.optionValues);
         }
       }
-      if (!newValues.some((item: PropertyValueState): boolean => item.value !== undefined && item.value !== null)) {
+      if (!silent && !newValues.some((item: PropertyValueState): boolean => item.value !== undefined && item.value !== null)) {
         this.errorMessage = '暂未读到设备状态，下拉可重试';
       }
+      this.syncDeviceHarmonyShare();
+      if (this.powerCandidates.length > 0 && this.showPowerInfo) {
+        this.refreshCurrentPower();
+      }
     } catch (err) {
-      this.errorMessage = userMessage(err as Error, '刷新失败，下拉可重试');
+      if (!silent) {
+        this.errorMessage = userMessage(err as Error, '刷新失败，下拉可重试');
+      }
       Logger.error('refresh values failed, %{public}s', String(err));
     } finally {
       this.refreshInFlight = false;
-      this.refreshing = false;
+      if (!silent) {
+        this.refreshing = false;
+      }
+      if (this.pendingSilentRefresh && this.isPageAlive && !this.offline && this.controller !== null) {
+        this.pendingSilentRefresh = false;
+        this.refreshValues(true);
+      }
     }
   }
 
@@ -702,6 +792,7 @@ export struct DeviceDetailPage {
     this.writingProperties = this.writingProperties.concat([key]);
     const staged = this.tankDrafts.some((item: PropertyValueState) => item.key === key);
     if (!staged) this.updateValueState(key, value);
+    let writeSucceeded = false;
     try {
       if (staged) {
         const current = await this.controller.getProperty(this.did, control.siid, control.piid);
@@ -717,6 +808,8 @@ export struct DeviceDetailPage {
         }
       }
       await this.controller.setProperty(this.did, control.siid, control.piid, value);
+      writeSucceeded = true;
+      this.recentWrites.set(key, { value: value, at: Date.now() });
       if (staged) {
         this.updateValueState(key, value);
         this.cancelTankDraft(key);
@@ -744,6 +837,13 @@ export struct DeviceDetailPage {
       this.propertyWriteVersion++;
       this.propertyWriteVersions.set(key, this.propertyWriteVersion);
       this.writingProperties = this.writingProperties.filter((property: string): boolean => property !== key);
+      if (writeSucceeded) {
+        this.syncDeviceHarmonyShare();
+        // 写入成功后立即静默回读（约 100ms 同步联动状态），并在开关/模式类操作后补检一次以兜底固件慢上报
+        const needsFollowUp = control.type === CapabilityControlType.TOGGLE ||
+          control.type === CapabilityControlType.SELECT;
+        this.schedulePostWriteRefresh(needsFollowUp ? 700 : 0, true);
+      }
     }
   }
 
@@ -773,7 +873,7 @@ export struct DeviceDetailPage {
     try {
       await this.controller.callAction(this.did, action.siid, action.aiid, inList);
       this.getUIContext().getPromptAction().showToast({ message: '「' + action.label + '」指令已发送' });
-      this.refreshValues();
+      this.schedulePostWriteRefresh(700, true);
     } catch (err) {
       this.errorMessage = userMessage(err as Error, '指令未确认，请先核对设备状态，避免重复执行');
       Logger.error('call action failed, %{public}s', String(err));
@@ -795,6 +895,7 @@ export struct DeviceDetailPage {
       true
     );
     const powerCandidates = this.findPowerCandidates(spec);
+    this.powerCandidates = powerCandidates;
     if (energyCandidates.length === 0 && powerCandidates.length === 0) {
       this.showPowerInfo = false;
       return;
@@ -860,6 +961,34 @@ export struct DeviceDetailPage {
       this.currentPower = '--';
     }
     this.showPowerInfo = this.todayEnergy !== '--' || this.monthEnergy !== '--' || this.currentPower !== '--';
+  }
+
+  private async refreshCurrentPower(): Promise<void> {
+    if (this.powerCandidates.length === 0 || this.controller === null || !this.isPageAlive || this.offline) {
+      return;
+    }
+    let powerValue: Object | undefined;
+    for (let i = 0; i < this.powerCandidates.length; i++) {
+      try {
+        powerValue = await this.controller.getProperty(
+          this.did,
+          this.powerCandidates[i].siid,
+          this.powerCandidates[i].piid
+        );
+      } catch (_err) {
+        powerValue = undefined;
+      }
+      const numeric = Number(powerValue);
+      if (powerValue !== undefined && powerValue !== null && !Number.isNaN(numeric)) {
+        break;
+      }
+    }
+    if (!this.isPageAlive) {
+      return;
+    }
+    if (powerValue !== undefined && powerValue !== null) {
+      this.currentPower = `${String(powerValue)} W`;
+    }
   }
 
   private async loadTrendInfo(device: XiaomiDevice, spec: MIoTSpecInstance): Promise<void> {
