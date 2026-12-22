@@ -1,15 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
   <defs>
-    <linearGradient id="lkbg" x1="4" y1="4" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E0E7FF"/><stop offset="100%" stop-color="#C7D2FE"/>
+    <linearGradient id="lk_body" x1="11" y1="19" x2="37" y2="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="55%" stop-color="#4338CA"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
     </linearGradient>
-    <linearGradient id="lkfg" x1="12" y1="14" x2="28" y2="31" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4F46E5"/><stop offset="100%" stop-color="#1E40AF"/>
+    <linearGradient id="lk_arch" x1="16" y1="7" x2="32" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5B4FC"/>
+      <stop offset="100%" stop-color="#4F46E5"/>
     </linearGradient>
   </defs>
-  <rect width="40" height="40" rx="13" fill="url(#lkbg)"/>
-  <path d="M14.5 17.5V14C14.5 11 17 8.5 20 8.5C23 8.5 25.5 11 25.5 14V17.5" fill="none" stroke="#4338CA" stroke-width="2.6" stroke-linecap="round"/>
-  <rect x="11.5" y="17" width="17" height="13.5" rx="4.2" fill="url(#lkfg)"/>
-  <circle cx="20" cy="23.2" r="2" fill="#FFFFFF"/>
-  <rect x="19.1" y="24.5" width="1.8" height="3" rx="0.9" fill="#FFFFFF"/>
+  <!-- Brushed steel shackle -->
+  <path d="M16.5 21V15.5C16.5 11.4 19.9 8 24 8C28.1 8 31.5 11.4 31.5 15.5V21" stroke="url(#lk_arch)" stroke-width="3.6" stroke-linecap="round" fill="none"/>
+  <!-- Chamfered lock housing -->
+  <rect x="10.5" y="19.5" width="27" height="21.5" rx="7" fill="url(#lk_body)"/>
+  <!-- Subtle glass inner rim -->
+  <rect x="12" y="21" width="24" height="18.5" rx="5.5" fill="none" stroke="#C7D2FE" stroke-opacity="0.28" stroke-width="1"/>
+  <!-- Illuminated keyhole / biometric core -->
+  <circle cx="24" cy="28.5" r="3" fill="#E0E7FF"/>
+  <rect x="22.6" y="30" width="2.8" height="5" rx="1.4" fill="#E0E7FF"/>
 </svg>

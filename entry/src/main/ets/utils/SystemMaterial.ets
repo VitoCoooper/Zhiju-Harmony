@@ -259,3 +259,15 @@ export function sheetBlurStyle(): BlurStyle | undefined {
   const glass = AppStorage.get<boolean>('glassCardEnabled');
   return glass === true ? BlurStyle.Thick : undefined;
 }
+
+/** 子页面与标签页顶部导航栏通透沉浸背景（有壁纸/预设时完全透明无边界，与首页完全一致） */
+export function headerBarBackground(isDark: boolean, hasCustomBg: boolean): ResourceColor {
+  if (hasCustomBg) {
+    return Color.Transparent;
+  }
+  return isDark ? '#CC11161C' : '#CCF5F7FA';
+}
+
+export function headerBarBlurStyle(_isDark: boolean): BlurStyle {
+  return BlurStyle.NONE;
+}

@@ -19,21 +19,31 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, applyAppTheme } from '../utils/DesignTokens';
+import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { holdingHandService } from '../services/HoldingHandService';
 import { HarmonyShareService } from '../services/HarmonyShareService';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 
 @Entry
 @Component
 struct SettingsPage {
   @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
   @StorageLink('fontMode') fontMode: string = 'system';
   @StorageLink('fontFamilyEn') fontFamilyEn: string = 'system';
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
@@ -67,6 +77,7 @@ struct SettingsPage {
   @StorageLink('temperatureFahrenheit') temperatureFahrenheit: boolean = false;
   @StorageLink('temperatureShowUnit') temperatureShowUnit: boolean = false;
   @StorageLink('backgroundImage') wallpaperImage: string = '';
+  @StorageLink('wallpaperPreset') wallpaperPreset: string = '';
   @StorageLink('infoShowMoreContent') infoShowMoreContent: boolean = true;
   @StorageLink('infoRefreshInterval') infoRefreshInterval: string = '30';
   @StorageLink('sortDevicesByRoom') sortDevicesByRoom: boolean = false;
@@ -99,6 +110,9 @@ struct SettingsPage {
     AppSettingsStore.delete('infoShowMoreContent');
     AppSettingsStore.delete('sortDevicesByRoom');
     AppSettingsStore.delete('backgroundImage');
+    AppSettingsStore.delete('wallpaperPreset');
+    AppSettingsStore.delete('wallpaperBlur');
+    AppSettingsStore.delete('wallpaperDim');
     AppSettingsStore.delete('defaultHomeTab');
     AppSettingsStore.delete('infoRefreshInterval');
     AppSettingsStore.delete('fontMode');
@@ -127,6 +141,9 @@ struct SettingsPage {
     AppStorage.setOrCreate('infoShowMoreContent', true);
     AppStorage.setOrCreate('sortDevicesByRoom', false);
     AppStorage.setOrCreate('backgroundImage', '');
+    AppStorage.setOrCreate('wallpaperPreset', '');
+    AppStorage.setOrCreate('wallpaperBlur', 24);
+    AppStorage.setOrCreate('wallpaperDim', 38);
     AppStorage.setOrCreate('defaultHomeTab', 'home');
     AppStorage.setOrCreate('infoRefreshInterval', '30');
     AppStorage.setOrCreate('fontMode', 'system');
@@ -140,15 +157,10 @@ struct SettingsPage {
     AppStorage.setOrCreate('cardsFromTop', true);
     AppStorage.setOrCreate('homeSmoothSwitch', false);
     AppStorage.setOrCreate('pcLayoutEnabled', deviceInfo.deviceType === '2in1');
-    AppStorage.setOrCreate('darkModeEnabled', false);
     AppStorage.setOrCreate('preferLanControl', false);
     AppStorage.setOrCreate('glassCardEnabled', true);
     AppStorage.setOrCreate('smartHoldingEnabled', true);
     holdingHandService.setEnabled(true);
-    applyAppTheme(false);
-    (this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext()
-      .setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
-    AppStorage.setOrCreate('isDarkMode', false);
     this.hideOfflineDevices = false;
     this.dualColumnMode = false;
     this.autoMultiColumn = false;
@@ -271,7 +283,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/WidgetManagePage' }).catch((): void => {
@@ -303,7 +321,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 智感握姿单手适配
@@ -333,7 +357,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 碰一碰与隔空传送（HarmonyOS ShareKit 原生能力）
@@ -367,7 +397,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 优先局域网控制
@@ -395,7 +431,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 显示概览卡片
@@ -423,7 +465,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 按房间排序
@@ -451,7 +499,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 平滑切换
@@ -480,7 +534,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 华氏度
@@ -508,7 +568,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 温度额外显示单位
@@ -536,7 +602,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 信息页显示更多内容
@@ -564,7 +636,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 自动刷新间隔
@@ -598,7 +676,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 背景与外观（自定义背景、字体等）
@@ -625,7 +709,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/AppearanceSettingsPage' });
@@ -654,7 +744,13 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.showClearAllDialog();
@@ -687,7 +783,13 @@ struct SettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
 
                 Row({ space: 12 }) {
@@ -722,7 +824,13 @@ struct SettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }
             }
@@ -764,7 +872,8 @@ struct SettingsPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, this.wallpaperImage.length > 0 || this.wallpaperPreset.length > 0))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')

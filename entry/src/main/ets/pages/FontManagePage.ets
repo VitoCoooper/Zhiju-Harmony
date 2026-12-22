@@ -23,6 +23,15 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
@@ -32,6 +41,7 @@ import { FeedbackLogService } from '../services/FeedbackLogService';
 @Component
 struct FontManagePage {
   @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageLink('customFonts') customFonts: string[] = [];
@@ -239,7 +249,13 @@ struct FontManagePage {
         .fontSize(15)
         .fontColor(HwColor.textPrimary)
         .placeholderColor(HwColor.textSecondary)
-        .backgroundColor(MijiaOverviewCard)
+        .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
         .borderRadius(HwRadius.control)
         .padding({ left: HwSpace.md, right: HwSpace.md })
         .clip(true)
@@ -262,7 +278,13 @@ struct FontManagePage {
           .height(44)
           .fontSize(15)
           .fontColor(MijiaOverviewCardText)
-          .backgroundColor(MijiaOverviewCard)
+          .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
           .onClick(() => {
             this.showRenameSheet = false;
           })
@@ -272,7 +294,13 @@ struct FontManagePage {
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(MijiaOverviewCardValue)
-          .backgroundColor(MijiaOverviewCard)
+          .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
           .enabled(this.renameDraft.trim().length > 0)
           .opacity(this.renameDraft.trim().length > 0 ? 1 : 0.4)
           .onClick(() => {
@@ -336,7 +364,13 @@ struct FontManagePage {
                     .height(32)
                     .fontSize(13)
                     .fontColor(Color.White)
-                    .backgroundColor(MijiaOverviewCard)
+                    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                     .onClick(() => {
                       this.startRename(index);
                     })
@@ -344,7 +378,13 @@ struct FontManagePage {
                     .height(32)
                     .fontSize(13)
                     .fontColor(HwColor.danger)
-                    .backgroundColor(MijiaOverviewCard)
+                    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                     .onClick(() => {
                       this.confirmDelete(index);
                     })
@@ -352,7 +392,13 @@ struct FontManagePage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }, (fileName: string, index: number) => `${index}_${fileName}`)
             }
@@ -392,7 +438,8 @@ struct FontManagePage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, true))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')

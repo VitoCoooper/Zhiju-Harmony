@@ -29,11 +29,21 @@ import { FeedbackLogService } from '../services/FeedbackLogService';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { MijiaConsumableItem, MijiaConsumableDetail } from '../cloud/MijiaApiClient';
 import { Logger } from '../utils/Logger';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 
 @Entry
 @Component
 struct ConsumablesPage {
   @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
   @StorageLink('cardsFromTop') cardsFromTop: boolean = true;
   @StorageLink('fontMode') fontMode: string = 'system';
   @StorageLink('fontFamilyEn') fontFamilyEn: string = 'system';
@@ -214,7 +224,13 @@ struct ConsumablesPage {
     .alignItems(HorizontalAlign.Start)
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -311,7 +327,7 @@ struct ConsumablesPage {
           .margin({ left: HwSpace.md })
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Blank()
         IconCircleButton({
           symbol: $r('sys.symbol.arrow_counterclockwise'),
@@ -327,7 +343,8 @@ struct ConsumablesPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, true))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')

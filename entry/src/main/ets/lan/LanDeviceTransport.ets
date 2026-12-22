@@ -171,7 +171,7 @@ export class LanDeviceTransport implements SelectableDeviceTransport {
       this.session.address,
       this.session.port,
       packet,
-      10000
+      2000
     );
     return decryptLanPacket(token, responseBytes);
   }

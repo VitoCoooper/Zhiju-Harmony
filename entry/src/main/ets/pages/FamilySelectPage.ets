@@ -24,6 +24,15 @@ import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { XiaomiHome, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
@@ -54,6 +63,8 @@ struct FamilySelectPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('navigationBarHeight') navigationBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
+  @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('选择家庭页');
@@ -143,7 +154,13 @@ struct FamilySelectPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(MijiaOverviewCard)
+            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .border({
               width: this.selectedHomeId === ALL_HOMES_ID ? 1 : 0,
               color: this.selectedHomeId === ALL_HOMES_ID ? MijiaOverviewCardValue : '#00000000'
@@ -180,7 +197,13 @@ struct FamilySelectPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .border({
                 width: this.selectedHomeId === home.homeId ? 1 : 0,
                 color: this.selectedHomeId === home.homeId ? MijiaOverviewCardValue : '#00000000'
@@ -228,7 +251,8 @@ struct FamilySelectPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, true))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')

@@ -22,6 +22,15 @@
 import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText } from '../utils/DesignTokens';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { FeedbackLogService } from '../services/FeedbackLogService';
@@ -31,6 +40,7 @@ import { BackupRestoreService, BackupRestorePackage } from '../services/BackupRe
 @Component
 struct BackupRestorePage {
   @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
   @StorageLink('fontMode') fontMode: string = 'system';
   @StorageLink('fontFamilyEn') fontFamilyEn: string = 'system';
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
@@ -204,7 +214,13 @@ struct BackupRestorePage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.exportConfig();
@@ -232,7 +248,13 @@ struct BackupRestorePage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.restoreConfig();
@@ -294,7 +316,8 @@ struct BackupRestorePage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, true))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')

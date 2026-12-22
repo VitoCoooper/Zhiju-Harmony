@@ -284,7 +284,9 @@ struct BackgroundCropPage {
       await this.cleanupOldBackgrounds(context, destPath);
       const uri = `file://${destPath}`;
       AppSettingsStore.setString('backgroundImage', uri);
+      AppSettingsStore.setString('wallpaperPreset', '');
       AppStorage.setOrCreate('backgroundImage', uri);
+      AppStorage.setOrCreate('wallpaperPreset', '');
       await this.closeResolvedSource();
       this.getUIContext().getRouter().back();
     } catch (err) {
@@ -325,11 +327,7 @@ struct BackgroundCropPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .linearGradient({
-        angle: 90,
-        colors: [['#E62F658C', 0], ['#E63B7094', 0.5], ['#E646789C', 1]]
-      })
-      .backgroundEffect({ radius: 30, saturation: 1.5, color: '#33FFFFFF' })
+      .backgroundColor('#CC0E1319')
 
       if (this.errorMessage.length > 0) {
         Text(this.errorMessage)

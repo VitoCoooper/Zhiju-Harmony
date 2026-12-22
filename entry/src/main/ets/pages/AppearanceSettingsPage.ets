@@ -20,17 +20,27 @@
  */
 
 import { uiAppearance } from '@kit.ArkUI';
-import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
-import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, applyAppTheme } from '../utils/DesignTokens';
+import { HwColor, HwRadius, HwSpace, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
 import { loadCustomFonts, resolveAppFontFamily } from '../utils/CustomFonts';
 import { IconCircleButton } from '../components/IconCircleButton';
-import { AppBackground } from '../components/AppBackground';
+import { AppBackground, WALLPAPER_PRESETS, WallpaperPresetOption } from '../components/AppBackground';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
-import { describeSystemMaterialStatus } from '../utils/SystemMaterial';
+import { Haptic } from '../utils/Haptic';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  describeSystemMaterialStatus,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 
 @Entry
 @Component
@@ -41,6 +51,9 @@ struct AppearanceSettingsPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageLink('backgroundImage') wallpaperImage: string = '';
+  @StorageLink('wallpaperPreset') wallpaperPreset: string = '';
+  @StorageLink('wallpaperBlur') wallpaperBlur: number = 24;
+  @StorageLink('wallpaperDim') wallpaperDim: number = 38;
   @StorageLink('autoMultiColumn') autoMultiColumn: boolean = false;
   @StorageLink('fontMode') fontMode: string = 'system';
   @StorageLink('fontFamilyEn') fontFamilyEn: string = 'system';
@@ -135,8 +148,238 @@ struct AppearanceSettingsPage {
 
   clearBackground(): void {
     this.wallpaperImage = '';
+    this.wallpaperPreset = '';
     AppSettingsStore.delete('backgroundImage');
-    this.backgroundMessage = '背景已清空';
+    AppSettingsStore.delete('wallpaperPreset');
+    this.backgroundMessage = '已恢复默认纯净背景';
+  }
+
+  private selectWallpaperPreset(presetId: string): void {
+    Haptic.soft();
+    this.wallpaperPreset = presetId;
+    AppSettingsStore.setString('wallpaperPreset', presetId);
+    if (presetId.length === 0 && this.wallpaperImage.length > 0) {
+      // 用户选择「纯净」时同时清空自定义照片，回到纯净默认背景
+      this.wallpaperImage = '';
+      AppSettingsStore.delete('backgroundImage');
+    }
+    this.backgroundMessage = '';
+  }
+
+  private updateWallpaperBlur(value: number): void {
+    const rounded = Math.round(value);
+    this.wallpaperBlur = rounded;
+    AppSettingsStore.setNumber('wallpaperBlur', rounded);
+  }
+
+  private updateWallpaperDim(value: number): void {
+    const rounded = Math.round(value);
+    this.wallpaperDim = rounded;
+    AppSettingsStore.setNumber('wallpaperDim', rounded);
+  }
+
+  private hasCustomBackground(): boolean {
+    return this.wallpaperPreset.length > 0 || this.wallpaperImage.length > 0;
+  }
+
+  private presetSelected(presetId: string): boolean {
+    if (presetId.length === 0) {
+      return this.wallpaperPreset.length === 0 && this.wallpaperImage.length === 0;
+    }
+    return this.wallpaperPreset === presetId;
+  }
+
+  @Builder
+  sectionTitle(title: string) {
+    Text(title)
+      .fontFamily(this.appFontFamily(title))
+      .fontSize(12)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(HwColor.textSecondary)
+      .width('100%')
+      .padding({ left: 6, top: 6 })
+  }
+
+  @Builder
+  backgroundStudioCard() {
+    Column({ space: 16 }) {
+      Row({ space: 8 }) {
+        Text('氛围背景')
+          .fontFamily(this.appFontFamily('氛围背景'))
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(HwColor.textPrimary)
+          .layoutWeight(1)
+        Text(this.wallpaperPreset.length > 0
+          ? '内置氛围'
+          : (this.wallpaperImage.length > 0 ? '自定义照片' : '纯净默认'))
+          .fontSize(12)
+          .fontColor(HwColor.textSecondary)
+      }
+      .width('100%')
+
+      Row({ space: 8 }) {
+        ForEach(WALLPAPER_PRESETS, (preset: WallpaperPresetOption) => {
+          Column({ space: 6 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Column()
+                .width('100%')
+                .height(48)
+                .borderRadius(12)
+                .linearGradient({
+                  angle: 160,
+                  colors: this.isDarkMode ? preset.darkColors : preset.lightColors
+                })
+                .border({
+                  width: this.presetSelected(preset.id) ? 2 : 1,
+                  color: this.presetSelected(preset.id)
+                    ? HwColor.primary
+                    : (this.isDarkMode ? '#33FFFFFF' : '#1F000000')
+                })
+              if (this.presetSelected(preset.id)) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.checkmark'))
+                    .fontSize(11)
+                    .fontColor([Color.White])
+                }
+                .width(18)
+                .height(18)
+                .borderRadius(9)
+                .backgroundColor(HwColor.primary)
+              }
+            }
+            .width('100%')
+            Text(preset.label)
+              .fontSize(11)
+              .fontWeight(this.presetSelected(preset.id) ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.presetSelected(preset.id) ? HwColor.primary : HwColor.textSecondary)
+              .maxLines(1)
+          }
+          .layoutWeight(1)
+          .onClick(() => {
+            this.selectWallpaperPreset(preset.id);
+          })
+        }, (preset: WallpaperPresetOption) => preset.id || 'pure')
+      }
+      .width('100%')
+
+      Row({ space: 10 }) {
+        Button() {
+          Row({ space: 6 }) {
+            Image($r('app.media.ic_settings_wallpaper'))
+              .width(16)
+              .height(16)
+              .objectFit(ImageFit.Contain)
+            Text(this.wallpaperImage.length > 0 ? '更换照片' : '从相册选图')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(HwColor.accentText)
+          }
+        }
+        .layoutWeight(1)
+        .height(40)
+        .borderRadius(12)
+        .backgroundColor(HwColor.accentFill)
+        .enabled(!this.autoMultiColumn)
+        .onClick(() => {
+          this.pickBackgroundImage();
+        })
+
+        if (this.hasCustomBackground()) {
+          Button('恢复纯净')
+            .height(40)
+            .padding({ left: 16, right: 16 })
+            .borderRadius(12)
+            .fontSize(13)
+            .fontColor(HwColor.textSecondary)
+            .backgroundColor(this.isDarkMode ? '#26FFFFFF' : '#14000000')
+            .enabled(!this.autoMultiColumn)
+            .onClick(() => {
+              this.showClearBackgroundDialog();
+            })
+        }
+      }
+      .width('100%')
+
+      if (this.wallpaperImage.length > 0 && this.wallpaperPreset.length === 0) {
+        Column({ space: 12 }) {
+          Divider().color(this.isDarkMode ? '#22FFFFFF' : '#14000000')
+
+          Column({ space: 4 }) {
+            Row() {
+              Text('背景虚化')
+                .fontSize(13)
+                .fontColor(HwColor.textPrimary)
+                .layoutWeight(1)
+              Text(`${Math.round(this.wallpaperBlur)}`)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(HwColor.primary)
+            }
+            .width('100%')
+            Slider({
+              value: this.wallpaperBlur,
+              min: 0,
+              max: 60,
+              step: 2,
+              style: SliderStyle.InSet
+            })
+              .width('100%')
+              .selectedColor(HwColor.primary)
+              .onChange((val: number) => {
+                this.updateWallpaperBlur(val);
+              })
+          }
+          .width('100%')
+
+          Column({ space: 4 }) {
+            Row() {
+              Text('柔雾蒙版')
+                .fontSize(13)
+                .fontColor(HwColor.textPrimary)
+                .layoutWeight(1)
+              Text(`${Math.round(this.wallpaperDim)}%`)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(HwColor.primary)
+            }
+            .width('100%')
+            Slider({
+              value: this.wallpaperDim,
+              min: 0,
+              max: 80,
+              step: 2,
+              style: SliderStyle.InSet
+            })
+              .width('100%')
+              .selectedColor(HwColor.primary)
+              .onChange((val: number) => {
+                this.updateWallpaperDim(val);
+              })
+          }
+          .width('100%')
+        }
+        .width('100%')
+      }
+
+      if (this.autoMultiColumn) {
+        Text('自动多栏开启时暂不支持自定义背景')
+          .fontSize(12)
+          .fontColor(HwColor.textSecondary)
+      }
+    }
+    .width('100%')
+    .padding(HwSpace.lg)
+    .borderRadius(HwRadius.card)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .opacity(this.autoMultiColumn ? 0.55 : 1)
+    .clip(true)
   }
 
   showClearBackgroundDialog(): void {
@@ -403,37 +646,10 @@ struct AppearanceSettingsPage {
                   .padding({ left: 4, right: 4 })
               }
 
-            Row({ space: 12 }) {
-              Column({ space: 4 }) {
-                Text('深色模式')
-                  .fontFamily(this.appFontFamily('深色模式'))
-                  .fontWeight(this.appFontWeight())
-                  .fontSize(15)
-                  .fontColor(HwColor.textPrimary)
-                Text('开启后应用内使用深色主题，仅应用内生效，不跟随系统')
-                  .fontFamily(this.appFontFamily('开启后应用内使用深色主题，仅应用内生效，不跟随系统'))
-                  .fontWeight(this.appFontWeight())
-                  .fontSize(12)
-                  .fontColor(MijiaOverviewCardText)
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.isDarkMode })
-                .selectedColor(HwColor.primary)
-                .onChange((isOn: boolean) => {
-                  applyAppTheme(isOn);
-                  AppSettingsStore.setBoolean('darkModeEnabled', isOn);
-                  AppStorage.setOrCreate('isDarkMode', isOn);
-                  (this.getUIContext().getHostContext() as common.UIAbilityContext).getApplicationContext().setColorMode(isOn ?
-                    ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
-                  FeedbackLogService.recordOperation('SETTING', isOn ? '开启深色模式' : '关闭深色模式');
-                })
-            }
-            .width('100%')
-            .padding(HwSpace.lg)
-            .borderRadius(HwRadius.card)
-            .backgroundColor(MijiaOverviewCard)
-            .clip(true)
+            this.sectionTitle('背景')
+            this.backgroundStudioCard()
+
+            this.sectionTitle('材质与布局')
 
             Row({ space: 12 }) {
               Column({ space: 4 }) {
@@ -461,7 +677,13 @@ struct AppearanceSettingsPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(MijiaOverviewCard)
+            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -490,7 +712,13 @@ struct AppearanceSettingsPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(MijiaOverviewCard)
+            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -518,8 +746,22 @@ struct AppearanceSettingsPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(MijiaOverviewCard)
+            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+            .border({
+              width: cardGlassBorderWidth(this.glassCardEnabled),
+              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+            })
+            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
+
+            Text('浅色 / 深色外观已自动跟随系统')
+              .fontSize(12)
+              .fontColor(HwColor.textSecondary)
+              .width('100%')
+              .padding({ left: 6, top: 2, bottom: 4 })
+
+            this.sectionTitle('字体')
 
             Row({ space: 12 }) {
               Column({ space: 4 }) {
@@ -543,7 +785,13 @@ struct AppearanceSettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .bindMenu(this.fontModeMenu())
 
@@ -570,7 +818,13 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(true))
 
@@ -596,7 +850,13 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(false))
 
@@ -622,7 +882,13 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .onClick(() => {
                   this.uploadFont();
@@ -652,7 +918,13 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .onClick(() => {
                   this.getUIContext().getRouter().pushUrl({ url: 'pages/FontManagePage' });
@@ -681,7 +953,13 @@ struct AppearanceSettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .bindMenu(this.fontSizeModeMenu())
 
@@ -713,7 +991,13 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }
 
@@ -739,7 +1023,13 @@ struct AppearanceSettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
+              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .bindMenu(this.fontWeightModeMenu())
 
@@ -771,69 +1061,19 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+              .border({
+                width: cardGlassBorderWidth(this.glassCardEnabled),
+                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+              })
+              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }
 
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('更换背景')
-                    .fontFamily(this.appFontFamily('更换背景'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text(this.autoMultiColumn
-                    ? '自动多栏开启时不可用'
-                    : (this.wallpaperImage.length > 0 ? '已设置背景' : '未设置背景'))
-                    .fontFamily(this.appFontFamily(this.autoMultiColumn
-                    ? '自动多栏开启时不可用'
-                    : (this.wallpaperImage.length > 0 ? '已设置背景' : '未设置背景')))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Image($r('app.media.ic_settings_wallpaper'))
-                  .width(22)
-                  .height(22)
-                  .objectFit(ImageFit.Contain)
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
-              .clip(true)
-              .enabled(!this.autoMultiColumn)
-              .opacity(this.autoMultiColumn ? 0.4 : 1)
-              .onClick(() => {
-                this.pickBackgroundImage();
-              })
-
-              Row({ space: 12 }) {
-                Text('清空背景')
-                  .fontFamily(this.appFontFamily('清空背景'))
-                  .fontWeight(this.appFontWeight())
-                  .fontSize(15)
-                  .fontColor(HwColor.danger)
-                  .layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.trash'))
-                  .fontSize(18)
-                  .fontColor([HwColor.danger])
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(MijiaOverviewCard)
-              .clip(true)
-              .enabled(!this.autoMultiColumn)
-              .opacity(this.autoMultiColumn ? 0.4 : 1)
-              .onClick(() => {
-                this.showClearBackgroundDialog();
-              })
             }
             .width('100%')
-            .padding({ left: HwSpace.lg, right: HwSpace.lg, top: HwSpace.lg, bottom: HwSpace.xl })
+            .padding({ left: HwSpace.lg, right: HwSpace.lg, top: HwSpace.md, bottom: HwSpace.xl + 24 })
           }
           .width('100%')
         }
@@ -868,7 +1108,8 @@ struct AppearanceSettingsPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, this.hasCustomBackground()))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')

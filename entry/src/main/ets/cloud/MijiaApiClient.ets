@@ -330,19 +330,31 @@ export class MijiaApiClient {
   }
 
   async getMessageList(homeId: string, limit: number = 30): Promise<MijiaMessageItem[]> {
-    const endAt = Math.floor(Date.now() / 1000);
-    const data: MijiaMessageListRequest = {
-      begin_at: endAt - 7 * 24 * 3600,
-      end_at: endAt,
-      home_id: Number(homeId),
-      limit: limit,
-      page_id: 0,
-      stick: false
-    };
-    const result = await this.request('/v2/message/v2/list', data);
-    const groupsRaw = result['groups'] instanceof Array
-      ? result['groups'] as Object[]
-      : (result['messages'] instanceof Array ? result['messages'] as Object[] : []);
+    // 优先调用米家云端消息类型列表接口 /v2/message/v2/typelist（空参通用接口，避免 /v2/message/v2/list 返回 invalid param）
+    let result: Record<string, Object> = {};
+    try {
+      const emptyPayload: Record<string, Object> = {};
+      result = await this.request('/v2/message/v2/typelist', emptyPayload);
+      Logger.info('message_typelist keys=%{public}s', Object.keys(result).join(','));
+    } catch (firstErr) {
+      Logger.warn('message_typelist failed, fallback to v2/list: %{public}s',
+        firstErr instanceof Error ? firstErr.message : String(firstErr));
+      const endAt = Math.floor(Date.now() / 1000);
+      const data: MijiaMessageListRequest = {
+        begin_at: endAt - 7 * 24 * 3600,
+        end_at: endAt,
+        home_id: Number(homeId),
+        limit: limit,
+        page_id: 0,
+        stick: false
+      };
+      result = await this.request('/v2/message/v2/list', data);
+    }
+    const groupsRaw = result['messages'] instanceof Array
+      ? result['messages'] as Object[]
+      : (result['groups'] instanceof Array
+        ? result['groups'] as Object[]
+        : (result['list'] instanceof Array ? result['list'] as Object[] : []));
     const items: MijiaMessageItem[] = [];
     for (let i = 0; i < groupsRaw.length; i++) {
       const group = groupsRaw[i];

@@ -93,7 +93,10 @@ import {
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
-  deviceCardBackground
+  deviceCardBackground,
+  headerBarBackground,
+  headerBarBlurStyle,
+  surfaceCardBackground
 } from '../utils/SystemMaterial';
 
 const TITLE_BAR_HEIGHT_FREE: number = 137;
@@ -182,6 +185,7 @@ struct HomePage {
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageLink('infoExcludedDevices') infoExcludedDevices: string[] = [];
   @StorageLink('backgroundImage') wallpaperImage: string = '';
+  @StorageLink('wallpaperPreset') wallpaperPreset: string = '';
   @StorageLink('infoShowMoreContent') infoShowMoreContent: boolean = true;
   @StorageLink('sortDevicesByRoom') @Watch('onSortDevicesByRoomChanged') sortDevicesByRoom: boolean = false;
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
@@ -2726,7 +2730,16 @@ struct HomePage {
     .width('100%')
     .height(56 + this.statusBarHeight)
     .padding({ left: 20, right: 20, top: this.statusBarHeight })
-    .backgroundColor(this.isDarkMode ? '#E611161C' : '#E6F5F7FA')
+    .backgroundColor(headerBarBackground(this.isDarkMode, this.hasCustomBackground()))
+    .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
+  }
+
+  private hasCustomBackground(): boolean {
+    return this.wallpaperImage.length > 0 || this.wallpaperPreset.length > 0;
+  }
+
+  private useLightHomeHeaderText(): boolean {
+    return !this.hasCustomBackground() || this.isDarkMode;
   }
 
   private isRouterDevice(device: XiaomiDevice): boolean {
@@ -2740,13 +2753,17 @@ struct HomePage {
         .fontFamily(this.appFontFamily(chip.name))
         .fontWeight(this.selectedRoomKey === chip.key ? FontWeight.Medium : FontWeight.Normal)
         .fontSize(15)
-        .fontColor(this.selectedRoomKey === chip.key ? Color.White : '#EBFFFFFF')
+        .fontColor(this.selectedRoomKey === chip.key
+          ? (this.useLightHomeHeaderText() ? Color.White : HwColor.primary)
+          : (this.useLightHomeHeaderText() ? '#EBFFFFFF' : HwColor.textSecondary))
         .maxLines(1)
       Row()
         .width(20)
         .height(3)
         .borderRadius(2)
-        .backgroundColor(this.selectedRoomKey === chip.key ? Color.White : Color.Transparent)
+        .backgroundColor(this.selectedRoomKey === chip.key
+          ? (this.useLightHomeHeaderText() ? Color.White : HwColor.primary)
+          : Color.Transparent)
     }
     .height(36)
     .padding({ left: 6, right: 6, top: 4 })
@@ -2915,12 +2932,12 @@ struct HomePage {
             .fontFamily(this.appFontFamily(this.pageTitle()))
             .fontSize(24)
             .fontWeight(FontWeight.Bold)
-            .fontColor(Color.White)
+            .fontColor(this.useLightHomeHeaderText() ? Color.White : HwColor.textPrimary)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           SymbolGlyph($r('sys.symbol.chevron_down'))
             .fontSize(14)
-            .fontColor(['#D9FFFFFF'])
+            .fontColor([this.useLightHomeHeaderText() ? '#D9FFFFFF' : HwColor.textSecondary])
         }
         .height(42)
         .alignItems(VerticalAlign.Center)
@@ -2933,12 +2950,14 @@ struct HomePage {
         Stack({ alignContent: Alignment.Center }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(18)
-            .fontColor([Color.White])
+            .fontColor([this.useLightHomeHeaderText() ? Color.White : HwColor.textPrimary])
         }
         .width(36)
         .height(36)
         .borderRadius(18)
-        .backgroundColor(this.showHomeSearch ? '#40FFFFFF' : '#24FFFFFF')
+        .backgroundColor(this.useLightHomeHeaderText()
+          ? (this.showHomeSearch ? '#40FFFFFF' : '#24FFFFFF')
+          : (this.showHomeSearch ? '#22000000' : '#12000000'))
         .onClick(() => {
           this.showHomeSearch = !this.showHomeSearch;
           if (!this.showHomeSearch && this.searchKeyword.length > 0) {
@@ -2950,12 +2969,12 @@ struct HomePage {
         Stack({ alignContent: Alignment.Center }) {
           SymbolGlyph($r('sys.symbol.line_3_horizontal'))
             .fontSize(18)
-            .fontColor([Color.White])
+            .fontColor([this.useLightHomeHeaderText() ? Color.White : HwColor.textPrimary])
         }
         .width(36)
         .height(36)
         .borderRadius(18)
-        .backgroundColor('#24FFFFFF')
+        .backgroundColor(this.useLightHomeHeaderText() ? '#24FFFFFF' : '#12000000')
         .bindMenu(this.deviceSortMenu())
       }
       .width('100%')
@@ -2970,8 +2989,8 @@ struct HomePage {
     .width('100%')
     .linearGradient({
       angle: 180,
-      colors: this.wallpaperImage.length > 0
-        ? (this.isDarkMode ? [['#CC0E1E30', 0.0], ['#000E1E30', 1.0]] : [['#992D6BA3', 0.0], ['#002D6BA3', 1.0]])
+      colors: this.hasCustomBackground()
+        ? (this.isDarkMode ? [['#660C1117', 0.0], ['#000C1117', 1.0]] : [['#33F6F9FC', 0.0], ['#00F6F9FC', 1.0]])
         : (this.isDarkMode
           ? [['#FA0E1E30', 0.0], ['#E6112338', 0.78], ['#0014283F', 1.0]]
           : [['#FA346D9F', 0.0], ['#F2447BA8', 0.78], ['#006BA8D9', 1.0]])
@@ -3802,7 +3821,13 @@ struct HomePage {
       .alignItems(HorizontalAlign.Start)
       .width('100%')
       .borderRadius(20)
-      .backgroundColor(MijiaOverviewCard)
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
 
       Column() {
@@ -3810,12 +3835,12 @@ struct HomePage {
           FeedbackLogService.recordOperation('UI', '进入耗材中心');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/ConsumablesPage' });
         })
-        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        Divider().color(this.isDarkMode ? '#22FFFFFF' : '#14000000').margin({ left: 66, right: 16 })
         this.mineCustomIconRow($r('app.media.ic_mine_room'), '房间管理', () => {
           FeedbackLogService.recordOperation('UI', '进入房间管理页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/RoomsPage' });
         })
-        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        Divider().color(this.isDarkMode ? '#22FFFFFF' : '#14000000').margin({ left: 66, right: 16 })
         this.mineCustomIconRow($r('app.media.ic_mine_device'), '设备管理', () => {
           FeedbackLogService.recordOperation('UI', '进入设备管理页');
           this.pageInfos.pushPathByName('deviceManage', new DeviceManageRouteParam());
@@ -3823,7 +3848,13 @@ struct HomePage {
       }
       .width('100%')
       .borderRadius(20)
-      .backgroundColor(MijiaOverviewCard)
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
 
       Column() {
@@ -3831,12 +3862,12 @@ struct HomePage {
           FeedbackLogService.recordOperation('UI', '进入设置页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/SettingsPage' });
         })
-        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        Divider().color(this.isDarkMode ? '#22FFFFFF' : '#14000000').margin({ left: 66, right: 16 })
         this.mineCustomIconRow($r('app.media.ic_mine_feedback'), '反馈', () => {
           FeedbackLogService.recordOperation('UI', '进入反馈页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/FeedbackPage' });
         })
-        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6').margin({ left: 66, right: 16 })
+        Divider().color(this.isDarkMode ? '#22FFFFFF' : '#14000000').margin({ left: 66, right: 16 })
         this.mineCustomIconRow($r('app.media.ic_mine_about'), '关于', () => {
           FeedbackLogService.recordOperation('UI', '进入关于页');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/AboutPage' });
@@ -3844,17 +3875,30 @@ struct HomePage {
       }
       .width('100%')
       .borderRadius(20)
-      .backgroundColor(MijiaOverviewCard)
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
 
       Text('退出登录')
         .fontSize(15)
+        .fontWeight(FontWeight.Medium)
         .fontColor(HwColor.danger)
         .textAlign(TextAlign.Center)
         .width('100%')
         .height(52)
         .borderRadius(20)
-        .backgroundColor(MijiaOverviewCard)
+        .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+        .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+        .border({
+          width: cardGlassBorderWidth(this.glassCardEnabled),
+          color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+        })
+        .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
         .onClick(() => { this.showLogoutDialog(); })
 
       Blank()
@@ -3895,8 +3939,13 @@ struct HomePage {
     .width('100%')
     .constraintSize({ minHeight: INFO_CARD_HEIGHT })
     .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -3908,7 +3957,7 @@ struct HomePage {
           .fontFamily(this.appFontFamily(entry.name))
           .fontWeight(this.appFontWeight())
           .fontSize(15)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (entry.roomName.length > 0) {
@@ -4142,7 +4191,7 @@ struct HomePage {
           .fontFamily(this.appFontFamily(device.name))
           .fontWeight(this.appFontWeight())
           .fontSize(15)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (device.roomName.length > 0) {
@@ -4243,7 +4292,7 @@ struct HomePage {
           .fontWeight(this.appFontWeight())
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
+          .fontColor(HwColor.textPrimary)
         Text(`${home.roomList.length} 个房间`)
           .fontFamily(this.appFontFamily(`${home.roomList.length} 个房间`))
           .fontWeight(this.appFontWeight())
@@ -4318,7 +4367,7 @@ struct HomePage {
                   .fontWeight(this.appFontWeight())
                   .fontSize(17)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(Color.White)
+                  .fontColor(HwColor.textPrimary)
                 Text('显示账号下所有家庭的所有设备')
                   .fontFamily(this.appFontFamily('显示账号下所有家庭的所有设备'))
                   .fontWeight(this.appFontWeight())
@@ -4586,7 +4635,19 @@ struct HomePage {
     .height(44)
     .padding({ left: 16, right: 16 })
     .borderRadius(22)
-    .backgroundColor(this.sceneCategory === key ? HwColor.accentFill : (this.isDarkMode ? '#1C232B' : '#FFFFFF'))
+    .backgroundColor(this.sceneCategory === key
+      ? HwColor.accentFill
+      : surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(this.sceneCategory === key
+      ? BlurStyle.NONE
+      : cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: this.sceneCategory === key ? 0 : cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(this.sceneCategory === key
+      ? undefined
+      : buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.sceneCategory = key;
@@ -4623,7 +4684,13 @@ struct HomePage {
       .width('100%')
       .padding(16)
       .borderRadius(20)
-      .backgroundColor(MijiaOverviewCard)
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
       .clip(true)
       .stateStyles({ pressed: this.overviewCardPressedStyle })
       .onClick(() => {
@@ -4663,7 +4730,13 @@ struct HomePage {
       .width('100%')
       .padding(16)
       .borderRadius(20)
-      .backgroundColor(MijiaOverviewCard)
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
       .clip(true)
       .stateStyles({ pressed: this.overviewCardPressedStyle })
       .onClick(() => {
@@ -4793,8 +4866,14 @@ struct HomePage {
             .onClick(() => { this.refreshCloudMessages(); })
         }
         .width('100%')
-        .padding({ left: 16, right: 8 })
-        .backgroundColor(MijiaOverviewCard)
+        .padding({ left: 16, right: 10, top: 8, bottom: 8 })
+        .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+        .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+        .border({
+          width: cardGlassBorderWidth(this.glassCardEnabled),
+          color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+        })
+        .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
         .borderRadius(HwRadius.card)
       }
       if ((this.alertsLoading || this.cloudMessageLoading) && this.alerts.length === 0 && this.cloudMessages.length === 0) {
@@ -4978,7 +5057,7 @@ struct HomePage {
   @Builder
   homePane() {
     Stack({ alignContent: Alignment.Top }) {
-      if (this.wallpaperImage.length === 0) {
+      if (!this.hasCustomBackground()) {
         Column()
           .width('100%')
           .height('100%')

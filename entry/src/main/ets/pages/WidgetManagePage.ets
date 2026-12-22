@@ -30,6 +30,13 @@ import {
 import { XiaomiDevice } from '../models/XiaomiHomeModels';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { Haptic } from '../utils/Haptic';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 
 @Entry
 @Component
@@ -42,6 +49,8 @@ struct WidgetManagePage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('navigationBarHeight') navigationBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
+  @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
 
   @State devices: XiaomiDevice[] = [];
   @State scenes: CachedWidgetScene[] = [];
@@ -207,7 +216,13 @@ struct WidgetManagePage {
                 .padding({ left: 16, right: 16 })
                 .fontSize(13)
                 .fontColor(HwColor.textPrimary)
-                .backgroundColor(MijiaOverviewCard)
+                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+                .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+                .border({
+                  width: cardGlassBorderWidth(this.glassCardEnabled),
+                  color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+                })
+                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .borderRadius(21)
                 .onClick(() => {
                   this.resetPinned();
@@ -273,7 +288,13 @@ struct WidgetManagePage {
                   .width('100%')
                   .padding({ left: 14, right: 12, top: 10, bottom: 10 })
                   .borderRadius(HwRadius.card)
-                  .backgroundColor(MijiaOverviewCard)
+                  .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+                .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+                .border({
+                  width: cardGlassBorderWidth(this.glassCardEnabled),
+                  color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+                })
+                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                   .alignItems(VerticalAlign.Center)
                 }, (device: XiaomiDevice) => device.did)
               }
@@ -327,7 +348,13 @@ struct WidgetManagePage {
                   .width('100%')
                   .padding({ left: 14, right: 12, top: 10, bottom: 10 })
                   .borderRadius(HwRadius.card)
-                  .backgroundColor(MijiaOverviewCard)
+                  .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+                .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+                .border({
+                  width: cardGlassBorderWidth(this.glassCardEnabled),
+                  color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+                })
+                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                   .alignItems(VerticalAlign.Center)
                 }, (scene: CachedWidgetScene) => scene.sceneId)
               }

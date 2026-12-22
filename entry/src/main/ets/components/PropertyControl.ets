@@ -30,6 +30,13 @@ import { isCelsiusUnit, celsiusToFahrenheit, fahrenheitToCelsius } from '../util
 import { IconCircleButton } from './IconCircleButton';
 import { LuminousParticleSlider, LuminousSliderKind } from './LuminousParticleSlider';
 import { Haptic } from '../utils/Haptic';
+import {
+  buildCardSystemMaterial,
+  cardBlurStyle,
+  cardGlassBorderColor,
+  cardGlassBorderWidth,
+  surfaceCardBackground
+} from '../utils/SystemMaterial';
 
 @Component
 export struct PropertyControl {
@@ -69,6 +76,8 @@ export struct PropertyControl {
   onSelectionChanged: (selected: boolean) => void = (): void => {};
   @Prop nativeSurface: boolean = false;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
+  @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
+  @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
   @StorageProp('temperatureFahrenheit') temperatureFahrenheit: boolean = false;
   @StorageProp('temperatureShowUnit') temperatureShowUnit: boolean = false;
   onChanged: (value: Object) => void = (): void => {
@@ -290,7 +299,13 @@ export struct PropertyControl {
       .justifyContent(FlexAlign.SpaceBetween)
       .padding(HwSpace.md)
       .borderRadius(HwRadius.card)
-      .backgroundColor(MijiaOverviewCard)
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
       .enabled(!this.busy)
       .stateStyles({ pressed: this.cardPressedStyle })
@@ -302,7 +317,11 @@ export struct PropertyControl {
       .padding(this.nativeSurface ? { top: 10, bottom: 10 } : HwSpace.lg)
       .border({ width: this.sceneSelected ? 1.5 : 0, color: HwColor.primary })
       .borderRadius(this.nativeSurface ? 0 : HwRadius.control)
-      .backgroundColor(this.nativeSurface ? Color.Transparent : MijiaOverviewCard)
+      .backgroundColor(this.nativeSurface ? Color.Transparent : surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(this.nativeSurface ? BlurStyle.NONE : cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .systemMaterial(this.nativeSurface
+        ? undefined
+        : buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
       .enabled(!this.busy)
     }

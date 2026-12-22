@@ -121,6 +121,8 @@ export function DeviceDetailBuilder(name: string, param: Object) {
 export struct DeviceDetailPage {
   @StorageLink('immersiveLightEnabled') immersiveLightEnabled: boolean = true;
   @StorageLink('glassCardEnabled') glassCardEnabled: boolean = true;
+  @StorageLink('backgroundImage') wallpaperImage: string = '';
+  @StorageLink('wallpaperPreset') wallpaperPreset: string = '';
   @StorageLink('cardsFromTop') cardsFromTop: boolean = true;
   @StorageLink('fontMode') fontMode: string = 'system';
   @StorageLink('fontFamilyEn') fontFamilyEn: string = 'system';
@@ -265,7 +267,14 @@ export struct DeviceDetailPage {
     .width('100%')
     .padding(18)
     .borderRadius(20)
-    .backgroundColor(MijiaOverviewCard)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .clip(true)
   }
 
   private isCameraDevice(): boolean {
@@ -281,16 +290,10 @@ export struct DeviceDetailPage {
   @Builder
   cameraNoticeBanner() {
     Row({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Image($r('app.media.ic_dev_camera'))
-          .width(26)
-          .height(26)
-          .objectFit(ImageFit.Contain)
-      }
-      .width(36)
-      .height(36)
-      .borderRadius(12)
-      .backgroundColor(this.isDarkMode ? '#1A3447' : '#E8F6FD')
+      Image($r('app.media.ic_dev_camera'))
+        .width(32)
+        .height(32)
+        .objectFit(ImageFit.Contain)
 
       Column({ space: 2 }) {
         Text('暂不支持实时视频画面')
@@ -1699,8 +1702,13 @@ export struct DeviceDetailPage {
     .width('100%')
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
     }
   }
@@ -2654,10 +2662,10 @@ export struct DeviceDetailPage {
             ? { radius: 20, color: '#45FFB830', offsetX: 0, offsetY: 4 }
             : { radius: 6, color: '#10000000', offsetX: 0, offsetY: 2 })
         Image($r('app.media.ic_dev_light'))
-          .width(30)
-          .height(30)
+          .width(36)
+          .height(36)
           .objectFit(ImageFit.Contain)
-          .opacity(this.isMainPowerOn() ? 0.95 : 0.45)
+          .opacity(this.isMainPowerOn() ? 0.98 : 0.45)
       }
       .width(64)
       .height(64)
@@ -2811,13 +2819,13 @@ export struct DeviceDetailPage {
       Row({ space: 10 }) {
         Stack({ alignContent: Alignment.Center }) {
           Image($r('app.media.ic_dev_light'))
-            .width(18)
-            .height(18)
+            .width(22)
+            .height(22)
             .objectFit(ImageFit.Contain)
         }
-        .width(30)
-        .height(30)
-        .borderRadius(15)
+        .width(32)
+        .height(32)
+        .borderRadius(16)
         .backgroundColor(HwColor.accentFill)
 
         Text('灯光')
@@ -3021,8 +3029,13 @@ export struct DeviceDetailPage {
       .alignItems(VerticalAlign.Center)
       .padding(HwSpace.md)
       .borderRadius(HwRadius.card)
-      .backgroundColor(MijiaOverviewCard)
-      .border({ width: 1, color: '#24FFFFFF' })
+      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+      .border({
+        width: cardGlassBorderWidth(this.glassCardEnabled),
+        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+      })
+      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
       .margin({ bottom: 10 })
     }
@@ -3219,8 +3232,13 @@ export struct DeviceDetailPage {
     .width('100%')
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
-    .backgroundColor(MijiaOverviewCard)
-    .border({ width: 1, color: '#24FFFFFF' })
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -3862,7 +3880,9 @@ export struct DeviceDetailPage {
           ? (this.isDarkMode ? '#0E2838' : '#E1F1FA')
           : (this.detailKind === 'light'
             ? (this.isDarkMode ? (this.isMainPowerOn() ? '#E62B2418' : '#E6151C24') : (this.isMainPowerOn() ? '#E6FFF2D6' : '#E6E6EDF5'))
-            : (this.isDarkMode ? '#E611161C' : '#E6F5F7FA')))
+            : (this.wallpaperImage.length > 0 || this.wallpaperPreset.length > 0
+              ? Color.Transparent
+              : (this.isDarkMode ? '#E611161C' : '#E6F5F7FA'))))
       }
       .width('100%')
       .height('100%')

@@ -48,6 +48,9 @@ export default class EntryAbility extends UIAbility {
     const selectedHomeId = AppSettingsStore.getString('selectedHomeId', '');
     const selectedHomeName = AppSettingsStore.getString('selectedHomeName', '');
     const backgroundImage = AppSettingsStore.getString('backgroundImage', '');
+    const wallpaperPreset = AppSettingsStore.getString('wallpaperPreset', '');
+    const wallpaperBlur = AppSettingsStore.getNumber('wallpaperBlur', 24);
+    const wallpaperDim = AppSettingsStore.getNumber('wallpaperDim', 38);
     const defaultHomeTab = AppSettingsStore.getString('defaultHomeTab', 'home');
     const infoRefreshInterval = AppSettingsStore.getString('infoRefreshInterval', '30');
     let autoMultiColumn = AppSettingsStore.getBoolean('autoMultiColumn', false);
@@ -101,6 +104,9 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('selectedHomeId', selectedHomeId);
     AppStorage.setOrCreate('selectedHomeName', selectedHomeName);
     AppStorage.setOrCreate('backgroundImage', backgroundImage);
+    AppStorage.setOrCreate('wallpaperPreset', wallpaperPreset);
+    AppStorage.setOrCreate('wallpaperBlur', wallpaperBlur);
+    AppStorage.setOrCreate('wallpaperDim', wallpaperDim);
     AppStorage.setOrCreate('defaultHomeTab', defaultHomeTab);
     AppStorage.setOrCreate('infoRefreshInterval', infoRefreshInterval);
     AppStorage.setOrCreate('dualColumnMode', dualColumnMode);
@@ -127,13 +133,12 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('cardsFromTop', cardsFromTop);
     AppStorage.setOrCreate('homeSmoothSwitch', homeSmoothSwitch);
     AppStorage.setOrCreate('customFonts', customFonts);
-    const darkModeEnabled = AppSettingsStore.getBoolean('darkModeEnabled', false);
     try {
-      this.context.getApplicationContext().setColorMode(darkModeEnabled ?
-        ConfigurationConstant.ColorMode.COLOR_MODE_DARK : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     } catch (_err) {
     }
-    applyAppTheme(darkModeEnabled);
+    const isSystemDark = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    applyAppTheme(isSystemDark);
     const fontSizeScaleMode = AppStorage.get<string>('fontSizeMode') as string;
     const fontSizeScaleValue = AppStorage.get<number>('fontSizeValue') as number;
     let fontSizeScale: number = 1;
@@ -155,8 +160,8 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('is2in1', is2in1);
     AppStorage.setOrCreate('isWearable', isWearable);
     AppStorage.setOrCreate('homeSelectionVersion', 0);
-    // 深色模式为应用内手动开关（设置-外观），不跟随系统
-    AppStorage.setOrCreate('isDarkMode', darkModeEnabled);
+    // 深色模式自动跟随系统浅色/深色外观
+    AppStorage.setOrCreate('isDarkMode', isSystemDark);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
     FeedbackLogService.recordOperation('SYSTEM', '应用启动 onCreate');
     const notificationService = new DeviceNotificationService(xiaomiDataService.getEventBus());
@@ -363,16 +368,10 @@ export default class EntryAbility extends UIAbility {
   }
 
   onConfigurationUpdate(newConfig: Configuration): void {
-    // 深色模式为应用内手动开关（设置-外观），不跟随系统；系统配置变化时按持久化值恢复
-    // 本回调会被 setColorMode 同步触发，存储未就绪时按默认值处理，避免进程崩溃
-    let darkModeEnabled = false;
-    try {
-      darkModeEnabled = AppSettingsStore.getBoolean('darkModeEnabled', false);
-    } catch {
-      darkModeEnabled = false;
-    }
-    applyAppTheme(darkModeEnabled);
-    AppStorage.setOrCreate('isDarkMode', darkModeEnabled);
+    // 深色模式自动跟随系统外观变化
+    const isDark = newConfig.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    applyAppTheme(isDark);
+    AppStorage.setOrCreate('isDarkMode', isDark);
   }
 
   onForeground(): void {

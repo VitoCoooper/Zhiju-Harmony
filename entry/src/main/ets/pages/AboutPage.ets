@@ -30,6 +30,8 @@ import {
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  headerBarBackground,
+  headerBarBlurStyle,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -54,8 +56,8 @@ struct AboutPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageProp('navigationBarHeight') navigationBarHeight: number = 0;
-  @State versionName: string = '1.3.0';
-  @State versionCode: number = 1001300;
+  @State versionName: string = '1.3.1';
+  @State versionCode: number = 1001301;
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('关于页');
@@ -70,7 +72,7 @@ struct AboutPage {
       );
       return bundleInfo.versionName;
     } catch (_err) {
-      return '1.3.0';
+      return '1.3.1';
     }
   }
 
@@ -81,7 +83,7 @@ struct AboutPage {
       );
       return bundleInfo.versionCode;
     } catch (_err) {
-      return 1001300;
+      return 1001301;
     }
   }
 
@@ -297,7 +299,8 @@ struct AboutPage {
       .width('100%')
       .height(56 + this.statusBarHeight)
       .padding({ left: 16, right: 16, top: this.statusBarHeight })
-      .backgroundColor(HwColor.background)
+      .backgroundColor(headerBarBackground(this.isDarkMode, true))
+      .backgroundBlurStyle(headerBarBlurStyle(this.isDarkMode))
     }
     .width('100%')
     .height('100%')
