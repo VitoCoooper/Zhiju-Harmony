@@ -45,6 +45,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
 
   onUpdateForm(formId: string): void {
     WidgetSyncService.updateSingleForm(this.context, formId);
+    WidgetSyncService.refreshWidgetSensors(this.context, formId).catch((): void => {
+    });
   }
 
   onFormEvent(formId: string, message: string): void {

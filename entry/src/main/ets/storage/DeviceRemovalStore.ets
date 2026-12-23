@@ -11,7 +11,7 @@
 
 import { AppSettingsStore } from './AppSettingsStore';
 
-const REMOVED_KEY: string = 'removed_device_dids_v1';
+export const REMOVED_KEY: string = 'removed_device_dids_v1';
 
 /** 具有设备标识 did 的对象（用于泛型过滤） */
 interface RemovableDevice {
@@ -38,14 +38,10 @@ export class DeviceRemovalStore {
   }
 
   /** 撤销删除（从已删除列表中移除） */
-  static restore(did: string): void {
+  static restore(dids: string[]): void {
     const list = DeviceRemovalStore.load();
-    const idx = list.indexOf(did);
-    if (idx < 0) {
-      return;
-    }
-    list.splice(idx, 1);
-    AppSettingsStore.setStringArray(REMOVED_KEY, list);
+    const restored = new Set<string>(dids);
+    AppSettingsStore.setStringArray(REMOVED_KEY, list.filter((did: string) => !restored.has(did)));
   }
 
   /** 过滤掉已删除的设备 */

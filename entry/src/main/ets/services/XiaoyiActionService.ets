@@ -16,6 +16,7 @@ import {
   switchState,
   PropertyControlDescriptor
 } from '../components/CapabilityRenderer';
+import { DeviceRemovalStore } from '../storage/DeviceRemovalStore';
 import { DeviceOverrideStore } from '../storage/DeviceOverrideStore';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 
@@ -180,7 +181,8 @@ export class XiaoyiActionService {
         return { ok: false, message: '请先登录小米账号' };
       }
       const deviceMap = await xiaomiDataService.getDevices();
-      const allDevices = Object.values(deviceMap);
+      if (did && DeviceRemovalStore.isRemoved(did)) return { ok: false, message: '设备已隐藏' };
+      const allDevices = DeviceRemovalStore.filter(Object.values(deviceMap));
       const target = this.findMatchingDevice(allDevices, deviceName, did);
       if (target === null) {
         return { ok: false, message: `未找到设备：${deviceName || did}` };
@@ -212,6 +214,7 @@ export class XiaoyiActionService {
       } else {
         return { ok: false, message: `不支持的开关参数：${powerAction}` };
       }
+      if (DeviceRemovalStore.isRemoved(target.did)) return { ok: false, message: '设备已隐藏' };
       await controller.setProperty(target.did, powerProp.siid, powerProp.piid, nextState);
       return { ok: true, message: `已${nextState ? '开启' : '关闭'}「${target.name}」` };
     } catch (err) {
@@ -228,7 +231,7 @@ export class XiaoyiActionService {
         return { ok: false, message: '请先登录小米账号' };
       }
       const deviceMap = await xiaomiDataService.getDevices();
-      const lights = Object.values(deviceMap).filter((d: XiaomiDevice): boolean => d.online && isLightDevice(d));
+      const lights = DeviceRemovalStore.filter(Object.values(deviceMap)).filter((d: XiaomiDevice): boolean => d.online && isLightDevice(d));
       if (lights.length === 0) {
         return { ok: false, message: '没有在线的灯光设备' };
       }
@@ -241,6 +244,7 @@ export class XiaoyiActionService {
             const prop = await this.findPrimaryPowerControl(light, context);
             if (prop !== null) {
               const controller = await xiaomiDataService.getDeviceController(light);
+              if (DeviceRemovalStore.isRemoved(light.did)) return false;
               await controller.setProperty(light.did, prop.siid, prop.piid, false);
               return true;
             }

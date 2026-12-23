@@ -64,6 +64,7 @@ const RETRYABLE_READ_URIS: string[] = [
   '/v2/home/home_device_list',
   '/v2/device/deviceinfo',
   '/miotspec/prop/get',
+  '/scene/list',
   '/appgateway/miot/appsceneservice/AppSceneService/GetSimpleSceneList',
   '/v2/user/statistics',
   '/v2/message/v2/typelist',

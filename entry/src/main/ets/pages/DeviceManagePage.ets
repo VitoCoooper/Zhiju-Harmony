@@ -17,10 +17,10 @@ import { HdsNavDestination } from '@kit.UIDesignKit';
 import { common } from '@kit.AbilityKit';
 import { HwColor, HwRadius, HwSpace } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -31,6 +31,7 @@ import { XiaomiDevice, ALL_HOMES_ID } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { Logger } from '../utils/Logger';
+import { WidgetSyncService } from '../services/WidgetSyncService';
 import { DeviceRemovalStore } from '../storage/DeviceRemovalStore';
 import { DeviceOverrideStore } from '../storage/DeviceOverrideStore';
 import { DeviceDetailRouteParam } from '../models/NavRouteParams';
@@ -71,6 +72,8 @@ export struct DeviceManagePage {
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   private scroller: Scroller = new Scroller();
   @State devices: XiaomiDevice[] = [];
+  @State hiddenDevices: XiaomiDevice[] = [];
+  @State showHiddenSection: boolean = false;
   @State deviceIconUrls: Record<string, string> = {};
   @State failedIconDids: string[] = [];
   @State filterMode: 'all' | 'online' | 'offline' = 'all';
@@ -108,14 +111,18 @@ export struct DeviceManagePage {
       } else {
         visibleDevices = allDevices.filter((device: XiaomiDevice) => device.homeId === this.selectedHomeId);
       }
-      visibleDevices.sort((a: XiaomiDevice, b: XiaomiDevice) => {
-        const aKey = (a.online ? '0' : '1') + '-' + a.roomName + '-' + a.name;
-        const bKey = (b.online ? '0' : '1') + '-' + b.roomName + '-' + b.name;
-        return aKey.localeCompare(bKey, 'zh-CN');
-      });
-      this.devices = DeviceRemovalStore.filter(visibleDevices);
-      this.loadDeviceIcons(this.devices, context);
-      FeedbackLogService.recordOperation('PAGE', '设备管理页: 共 ' + this.devices.length + ' 台设备');
+      this.sortDevices(visibleDevices);
+      const removedSet = new Set<string>(DeviceRemovalStore.load());
+      this.devices = visibleDevices.filter((device: XiaomiDevice): boolean => !removedSet.has(device.did));
+      this.hiddenDevices = visibleDevices.filter((device: XiaomiDevice): boolean => removedSet.has(device.did));
+      if (this.hiddenDevices.length === 0) {
+        this.showHiddenSection = false;
+      }
+      this.loadDeviceIcons(visibleDevices, context);
+      FeedbackLogService.recordOperation(
+        'PAGE',
+        '设备管理页: 共 ' + this.devices.length + ' 台设备，已隐藏 ' + this.hiddenDevices.length + ' 台'
+      );
     } catch (err) {
       this.errorMessage = userMessage(err as Error, '加载设备失败');
       Logger.error('device manage load failed, %{public}s', this.errorMessage);
@@ -123,6 +130,14 @@ export struct DeviceManagePage {
       this.loading = false;
       this.refreshing = false;
     }
+  }
+
+  private sortDevices(list: XiaomiDevice[]): void {
+    list.sort((a: XiaomiDevice, b: XiaomiDevice) => {
+      const aKey = (a.online ? '0' : '1') + '-' + a.roomName + '-' + a.name;
+      const bKey = (b.online ? '0' : '1') + '-' + b.roomName + '-' + b.name;
+      return aKey.localeCompare(bKey, 'zh-CN');
+    });
   }
 
   private handleRefresh(): void {
@@ -406,7 +421,7 @@ export struct DeviceManagePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
     .clip(true)
     .onClick(() => {
       Haptic.soft();
@@ -414,11 +429,16 @@ export struct DeviceManagePage {
     })
   }
 
+  private visibilityChanged(): void {
+    AppStorage.setOrCreate('deviceVisibilityVersion', (AppStorage.get<number>('deviceVisibilityVersion') ?? 0) + 1);
+    WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+  }
+
   confirmDeleteDevice(device: XiaomiDevice): void {
     const name = this.displayNameOf(device);
     this.getUIContext().showAlertDialog({
       title: '隐藏设备',
-      message: `确定在智居中隐藏「${name}」吗？\n不会解绑米家账号，仅在首页、智能等本地列表隐藏。`,
+      message: `确定在智居中隐藏「${name}」吗？\n不会解绑米家账号，可随时在下方「已隐藏设备」中恢复。`,
       primaryButton: {
         value: '取消',
         action: (): void => {
@@ -429,12 +449,184 @@ export struct DeviceManagePage {
         fontColor: HwColor.danger,
         action: (): void => {
           DeviceRemovalStore.remove(device.did);
+          this.visibilityChanged();
           this.devices = this.devices.filter((item: XiaomiDevice): boolean => item.did !== device.did);
-          this.getUIContext().getPromptAction().showToast({ message: `已隐藏「${name}」` });
+          const nextHidden = this.hiddenDevices.concat([device]);
+          this.sortDevices(nextHidden);
+          this.hiddenDevices = nextHidden;
+          this.getUIContext().getPromptAction().showToast({ message: `已隐藏「${name}」，可在底部恢复` });
           FeedbackLogService.recordOperation('UI', '设备管理: 隐藏设备 ' + name + ' (' + device.did + ')');
         }
       }
     });
+  }
+
+  private restoreDevice(device: XiaomiDevice): void {
+    const name = this.displayNameOf(device);
+    DeviceRemovalStore.restore([device.did]);
+    this.visibilityChanged();
+    this.hiddenDevices = this.hiddenDevices.filter((item: XiaomiDevice): boolean => item.did !== device.did);
+    const nextActive = this.devices.concat([device]);
+    this.sortDevices(nextActive);
+    this.devices = nextActive;
+    if (this.hiddenDevices.length === 0) {
+      this.showHiddenSection = false;
+    }
+    this.getUIContext().getPromptAction().showToast({ message: `已恢复「${name}」` });
+    FeedbackLogService.recordOperation('UI', '设备管理: 恢复设备 ' + name + ' (' + device.did + ')');
+  }
+
+  private confirmRestoreAll(): void {
+    const count = this.hiddenDevices.length;
+    if (count === 0) {
+      return;
+    }
+    this.getUIContext().showAlertDialog({
+      title: '恢复全部已隐藏设备',
+      message: `确定恢复当前列表中的 ${count} 台已隐藏设备吗？`,
+      primaryButton: {
+        value: '取消',
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: '全部恢复',
+        fontColor: HwColor.primary,
+        action: (): void => {
+          DeviceRemovalStore.restore(this.hiddenDevices.map((device: XiaomiDevice) => device.did));
+          this.visibilityChanged();
+          const nextActive = this.devices.concat(this.hiddenDevices);
+          this.sortDevices(nextActive);
+          this.devices = nextActive;
+          this.hiddenDevices = [];
+          this.showHiddenSection = false;
+          this.getUIContext().getPromptAction().showToast({ message: `已恢复 ${count} 台设备` });
+          FeedbackLogService.recordOperation('UI', '设备管理: 全部恢复 ' + count + ' 台设备');
+        }
+      }
+    });
+  }
+
+  @Builder
+  hiddenDeviceRow(device: XiaomiDevice) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.resolvedDeviceIcon(device).length > 0 && !this.failedIconDids.includes(device.did)) {
+          Image(this.resolvedDeviceIcon(device))
+            .width(38)
+            .height(38)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.65)
+            .onError(() => {
+              if (!this.failedIconDids.includes(device.did)) {
+                this.failedIconDids = this.failedIconDids.concat([device.did]);
+              }
+            })
+        } else {
+          Image(this.deviceSymbol(device))
+            .width(34)
+            .height(34)
+            .objectFit(ImageFit.Contain)
+            .opacity(0.65)
+        }
+      }
+      .width(38)
+      .height(38)
+
+      Column({ space: 3 }) {
+        Text(this.displayNameOf(device))
+          .fontFamily(this.appFontFamily(this.displayNameOf(device)))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(HwColor.textPrimary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.roomLabel(device) + (device.model.length > 0 ? ` · ${device.model}` : ''))
+          .fontFamily(this.appFontFamily(this.roomLabel(device)))
+          .fontSize(12)
+          .fontColor(HwColor.textSecondary)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text('恢复')
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(HwColor.primary)
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+        .borderRadius(14)
+        .backgroundColor(this.isDarkMode ? '#280A59F7' : '#180A59F7')
+        .onClick(() => {
+          Haptic.soft();
+          this.restoreDevice(device);
+        })
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(16)
+    .backgroundColor(this.isDarkMode ? '#14FFFFFF' : '#40FFFFFF')
+  }
+
+  @Builder
+  hiddenDevicesSection() {
+    Column({ space: 10 }) {
+      Row({ space: 10 }) {
+        SymbolGlyph($r('sys.symbol.eye_slash'))
+          .fontSize(16)
+          .fontColor([HwColor.textSecondary])
+        Text(`已隐藏设备（${this.hiddenDevices.length}）`)
+          .fontFamily(this.appFontFamily('已隐藏设备'))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(HwColor.textPrimary)
+          .layoutWeight(1)
+        if (this.showHiddenSection) {
+          Text('全部恢复')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(HwColor.primary)
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .borderRadius(12)
+            .backgroundColor(this.isDarkMode ? '#240A59F7' : '#140A59F7')
+            .onClick(() => {
+              Haptic.soft();
+              this.confirmRestoreAll();
+            })
+        }
+        SymbolGlyph(this.showHiddenSection ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+          .fontSize(14)
+          .fontColor([HwColor.textSecondary])
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        Haptic.soft();
+        this.showHiddenSection = !this.showHiddenSection;
+      })
+
+      if (this.showHiddenSection) {
+        Column({ space: 8 }) {
+          ForEach(this.hiddenDevices, (device: XiaomiDevice) => {
+            this.hiddenDeviceRow(device)
+          }, (device: XiaomiDevice) => `hidden_${device.did}`)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .borderRadius(HwRadius.card)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .clip(true)
+    .margin({ top: 4 })
   }
 
   build() {
@@ -478,7 +670,7 @@ export struct DeviceManagePage {
                   width: cardGlassBorderWidth(this.glassCardEnabled),
                   color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
                 })
-                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
 
                 // 玻璃搜索栏
@@ -517,7 +709,7 @@ export struct DeviceManagePage {
                   width: cardGlassBorderWidth(this.glassCardEnabled),
                   color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
                 })
-                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .alignItems(VerticalAlign.Center)
 
                 if (this.filteredDevices().length === 0) {
@@ -542,6 +734,9 @@ export struct DeviceManagePage {
                     }, (device: XiaomiDevice) => `${device.did}_${device.online}_${device.roomName}`)
                   }
                   .width('100%')
+                }
+                if (this.hiddenDevices.length > 0) {
+                  this.hiddenDevicesSection()
                 }
               }
 

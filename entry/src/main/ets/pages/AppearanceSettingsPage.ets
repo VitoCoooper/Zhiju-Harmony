@@ -32,10 +32,10 @@ import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { Haptic } from '../utils/Haptic';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   describeSystemMaterialStatus,
   headerBarBackground,
   headerBarBlurStyle,
@@ -377,7 +377,7 @@ struct AppearanceSettingsPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .opacity(this.autoMultiColumn ? 0.55 : 1)
     .clip(true)
   }
@@ -683,7 +683,7 @@ struct AppearanceSettingsPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -718,7 +718,7 @@ struct AppearanceSettingsPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -752,7 +752,7 @@ struct AppearanceSettingsPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Text('浅色 / 深色外观已自动跟随系统')
@@ -791,7 +791,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .bindMenu(this.fontModeMenu())
 
@@ -824,7 +824,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(true))
 
@@ -856,7 +856,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(false))
 
@@ -888,7 +888,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .onClick(() => {
                   this.uploadFont();
@@ -924,7 +924,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
                 .onClick(() => {
                   this.getUIContext().getRouter().pushUrl({ url: 'pages/FontManagePage' });
@@ -959,7 +959,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .bindMenu(this.fontSizeModeMenu())
 
@@ -997,7 +997,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }
 
@@ -1029,7 +1029,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .bindMenu(this.fontWeightModeMenu())
 
@@ -1067,7 +1067,7 @@ struct AppearanceSettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }
 

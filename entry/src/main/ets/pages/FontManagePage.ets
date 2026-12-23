@@ -24,10 +24,10 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -255,7 +255,7 @@ struct FontManagePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
         .borderRadius(HwRadius.control)
         .padding({ left: HwSpace.md, right: HwSpace.md })
         .clip(true)
@@ -284,7 +284,7 @@ struct FontManagePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
           .onClick(() => {
             this.showRenameSheet = false;
           })
@@ -300,7 +300,7 @@ struct FontManagePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
           .enabled(this.renameDraft.trim().length > 0)
           .opacity(this.renameDraft.trim().length > 0 ? 1 : 0.4)
           .onClick(() => {
@@ -370,7 +370,7 @@ struct FontManagePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                     .onClick(() => {
                       this.startRename(index);
                     })
@@ -384,7 +384,7 @@ struct FontManagePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                     .onClick(() => {
                       this.confirmDelete(index);
                     })
@@ -398,7 +398,7 @@ struct FontManagePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }, (fileName: string, index: number) => `${index}_${fileName}`)
             }

@@ -25,10 +25,10 @@ import { XiaomiHome, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeMo
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -160,7 +160,7 @@ struct FamilySelectPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .border({
               width: this.selectedHomeId === ALL_HOMES_ID ? 1 : 0,
               color: this.selectedHomeId === ALL_HOMES_ID ? MijiaOverviewCardValue : '#00000000'
@@ -203,7 +203,7 @@ struct FamilySelectPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .border({
                 width: this.selectedHomeId === home.homeId ? 1 : 0,
                 color: this.selectedHomeId === home.homeId ? MijiaOverviewCardValue : '#00000000'

@@ -24,10 +24,10 @@ import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { common } from '@kit.AbilityKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -528,7 +528,7 @@ struct RoomsPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
     .hoverEffect(HoverEffect.Highlight)
     .onClick(() => {

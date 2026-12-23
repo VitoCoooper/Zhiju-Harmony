@@ -9,10 +9,10 @@
 import { HwColor, HwSpace, MijiaOverviewCardPressed } from '../utils/DesignTokens';
 import {
   buildCardPointLightEffect,
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -94,7 +94,7 @@ export struct HomeCloudMessageCard {
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
     .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-    .systemMaterial(buildCardSystemMaterial(
+    .attributeModifier(cardMaterialModifier(
       this.glassCardEnabled,
       this.immersiveLightEnabled,
       this.isDarkMode,
@@ -177,7 +177,7 @@ export struct HomeDeviceAlertCard {
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
     .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-    .systemMaterial(buildCardSystemMaterial(
+    .attributeModifier(cardMaterialModifier(
       this.glassCardEnabled,
       this.immersiveLightEnabled,
       this.isDarkMode,

@@ -26,10 +26,10 @@ import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -56,8 +56,8 @@ struct AboutPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageProp('navigationBarHeight') navigationBarHeight: number = 0;
-  @State versionName: string = '1.3.1';
-  @State versionCode: number = 1001301;
+  @State versionName: string = '1.3.2';
+  @State versionCode: number = 1001302;
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('关于页');
@@ -72,7 +72,7 @@ struct AboutPage {
       );
       return bundleInfo.versionName;
     } catch (_err) {
-      return '1.3.1';
+      return '1.3.2';
     }
   }
 
@@ -163,7 +163,7 @@ struct AboutPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
   }
 
   build() {

@@ -55,10 +55,10 @@ export const tankSectionNames: Record<string, string> = {
 export const tankLabels: Record<string, string> = {
   '4.2': '灯光编辑模式', '4.4': '今日水草灯时长', '4.5': '预览颜色', '4.6': '预览亮度', '4.7': '开盖熄灯',
   '5.3': '水泵电流读数', '5.4': '本周期运行时长', '6.2': '今日已喂食', '6.3': '喂食时暂停水泵',
-  '6.10': '暂停保护状态', '6.11': '暂停时长', '7.1': '启用勿扰', '7.2': '勿扰时段', '8.3': '重复日期',
-  '8.4': '灯光', '8.5': '灯光模式', '8.6': '亮度', '8.7': '流光速度', '8.8': '水泵', '8.9': '水泵挡位',
-  '8.10': '当前勿扰状态', '9.3': '启用水温提醒', '9.4': '温度下限', '9.5': '温度上限',
-  '14.1': '指示灯开关', '16.1': '锁定机身按键', '17.1': '配网时间'
+  '6.10': '水泵暂停状态', '6.11': '暂停时长', '7.1': '勿扰模式', '7.2': '勿扰时段', '8.3': '重复日期',
+  '8.4': '勿扰期间开启灯光', '8.5': '灯光模式', '8.6': '亮度', '8.7': '流光速度', '8.8': '勿扰期间开启水泵', '8.9': '水泵挡位',
+  '8.10': '当前勿扰状态', '9.3': '水温异常提醒', '9.4': '温度下限', '9.5': '温度上限',
+  '14.1': '机身指示灯', '14.2': '指示灯亮度', '16.1': '童锁', '17.1': '配网时间'
 };
 
 export function tankColorChannel(rgb: number, channel: number, value: number): number {
@@ -77,4 +77,36 @@ export function tankDays(value: Object | undefined): string {
 export function tankRangeValid(key: string, next: number, other: Object | undefined): boolean {
   return typeof other === 'number' && next >= 0 && next <= 40 && Number.isInteger(next) &&
     (key === '9.4' ? next < other : next > other);
+}
+
+/**
+ * 计算水温提醒上下限的安全写入顺序，避免将 [20, 26] 移至 [27, 30] 或 [15, 19] 时
+ * 因单项先写导致设备端短暂出现 下限 >= 上限 而拒绝。
+ */
+export function tankTempSaveOrder(
+  nextMin: number,
+  nextMax: number,
+  curMin: Object | undefined,
+  curMax: Object | undefined
+): string[] {
+  if (!Number.isInteger(nextMin) || !Number.isInteger(nextMax) ||
+    nextMin < 0 || nextMax > 40 || nextMin >= nextMax) {
+    return [];
+  }
+  const minChanged = curMin !== nextMin;
+  const maxChanged = curMax !== nextMax;
+  if (!minChanged && !maxChanged) {
+    return [];
+  }
+  if (minChanged && !maxChanged) {
+    return ['9.4'];
+  }
+  if (!minChanged && maxChanged) {
+    return ['9.5'];
+  }
+  // 整体上移时先抬高上限；其余情况先压低下限
+  if (typeof curMax === 'number' && nextMin >= curMax) {
+    return ['9.5', '9.4'];
+  }
+  return ['9.4', '9.5'];
 }

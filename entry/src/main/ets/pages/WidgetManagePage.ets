@@ -18,6 +18,7 @@ import {
 import { AppBackground } from '../components/AppBackground';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
+import { DeviceRemovalStore } from '../storage/DeviceRemovalStore';
 import { DeviceOverrideStore } from '../storage/DeviceOverrideStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { xiaomiDataService } from '../services/XiaomiDataService';
@@ -31,10 +32,10 @@ import { XiaomiDevice } from '../models/XiaomiHomeModels';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { Haptic } from '../utils/Haptic';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -57,6 +58,7 @@ struct WidgetManagePage {
   @State pinnedDids: string[] = [];
   @State pinnedScenes: string[] = [];
   @State nameOverrides: Record<string, string> = {};
+  @State sensorSummaries: Record<string, string> = {};
   @State loading: boolean = true;
 
   private appFontFamily(content: string): string {
@@ -69,7 +71,8 @@ struct WidgetManagePage {
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('桌面卡片与小艺指令');
-    this.pinnedDids = AppSettingsStore.getStringArray(WIDGET_PINNED_DIDS_KEY, []);
+    const hidden = new Set<string>(DeviceRemovalStore.load());
+    this.pinnedDids = AppSettingsStore.getStringArray(WIDGET_PINNED_DIDS_KEY, []).filter((did: string) => !hidden.has(did));
     this.pinnedScenes = AppSettingsStore.getStringArray(WIDGET_PINNED_SCENES_KEY, []);
     this.nameOverrides = DeviceOverrideStore.loadNameOverrides();
     this.loadChoices();
@@ -79,10 +82,11 @@ struct WidgetManagePage {
     this.loading = true;
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     this.scenes = WidgetSyncService.loadCachedManualScenes(context);
+    this.sensorSummaries = WidgetSyncService.getCachedSensorSummaries(context);
     try {
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
       const map = JSON.parse(snapshot.devicesJson || '{}') as Record<string, XiaomiDevice>;
-      const list = Object.values(map);
+      const list = DeviceRemovalStore.filter(Object.values(map));
       list.sort((a: XiaomiDevice, b: XiaomiDevice): number => {
         if (a.online !== b.online) {
           return a.online ? -1 : 1;
@@ -95,6 +99,14 @@ struct WidgetManagePage {
     } finally {
       this.loading = false;
     }
+  }
+
+  private deviceStatusText(device: XiaomiDevice): string {
+    if (!device.online) {
+      return '离线';
+    }
+    const summary = this.sensorSummaries[device.did] ?? '';
+    return summary.length > 0 ? `在线 · ${summary}` : '在线';
   }
 
   private deviceName(device: XiaomiDevice): string {
@@ -117,7 +129,11 @@ struct WidgetManagePage {
     }
     this.pinnedDids = next;
     AppSettingsStore.setStringArray(WIDGET_PINNED_DIDS_KEY, next);
-    WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    WidgetSyncService.refreshAllWidgets(context);
+    WidgetSyncService.refreshWidgetSensors(context).then(() => {
+      this.sensorSummaries = WidgetSyncService.getCachedSensorSummaries(context);
+    });
   }
 
   private togglePinnedScene(sceneId: string): void {
@@ -222,7 +238,7 @@ struct WidgetManagePage {
                   width: cardGlassBorderWidth(this.glassCardEnabled),
                   color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
                 })
-                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .borderRadius(21)
                 .onClick(() => {
                   this.resetPinned();
@@ -258,7 +274,7 @@ struct WidgetManagePage {
                         .fontColor(HwColor.textPrimary)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      Text(device.online ? '在线' : '离线')
+                      Text(this.deviceStatusText(device))
                         .fontSize(11)
                         .fontColor(device.online ? HwColor.primary : MijiaOverviewCardText)
                     }
@@ -294,7 +310,7 @@ struct WidgetManagePage {
                   width: cardGlassBorderWidth(this.glassCardEnabled),
                   color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
                 })
-                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                   .alignItems(VerticalAlign.Center)
                 }, (device: XiaomiDevice) => device.did)
               }
@@ -354,7 +370,7 @@ struct WidgetManagePage {
                   width: cardGlassBorderWidth(this.glassCardEnabled),
                   color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
                 })
-                .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                   .alignItems(VerticalAlign.Center)
                 }, (scene: CachedWidgetScene) => scene.sceneId)
               }

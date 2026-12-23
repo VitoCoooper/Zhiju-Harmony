@@ -13,10 +13,10 @@ import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -482,7 +482,7 @@ struct SceneCreatePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.pickDevice(device);
@@ -669,7 +669,7 @@ struct SceneCreatePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -721,7 +721,7 @@ struct SceneCreatePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -745,7 +745,7 @@ struct SceneCreatePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
             .onClick(() => {
               this.showDeviceSheet = true;
@@ -839,7 +839,7 @@ struct SceneCreatePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             if (this.actions.length > 0) {

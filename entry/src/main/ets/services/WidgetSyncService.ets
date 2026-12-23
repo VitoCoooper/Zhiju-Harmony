@@ -10,9 +10,20 @@ import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { formBindingData, formProvider } from '@kit.FormKit';
 import { ALL_HOMES_ID, XiaomiScene } from '../models/XiaomiHomeModels';
+import { DevicePropertyParam } from '../controllers/DeviceTransport';
 import { xiaomiDataService } from './XiaomiDataService';
 import { switchState } from '../components/CapabilityRenderer';
+import { REMOVED_KEY } from '../storage/DeviceRemovalStore';
 import { Logger } from '../utils/Logger';
+import {
+  widgetWaterTemperature,
+  StoredSensorProp,
+  StoredSensorReading,
+  mergeSensorReading,
+  formatWidgetSensorSummary,
+  parseFiniteSensorNumber,
+  resolveWidgetDeviceSub
+} from '../utils/WidgetSensorUtils';
 
 const WIDGET_STORE_NAME = 'miha_widget_forms';
 const WIDGET_FORMS_KEY = 'registered_forms_v1';
@@ -23,10 +34,13 @@ const FAVORITES_KEY = 'favorite_device_dids_v1';
 const NAME_OVERRIDES_KEY = 'device_name_overrides_v1';
 const QUICK_POWER_PROPS_KEY = 'quick_power_props_v2';
 const QUICK_POWER_STATES_KEY = 'quick_power_states_v2';
+const TEMPERATURE_FAHRENHEIT_KEY = 'temperatureFahrenheit';
 
 export const WIDGET_PINNED_DIDS_KEY = 'widget_pinned_dids_v1';
 export const WIDGET_PINNED_SCENES_KEY = 'widget_pinned_scenes_v1';
 export const WIDGET_CACHED_SCENES_KEY = 'widget_cached_scenes_v1';
+export const WIDGET_SENSOR_PROPS_KEY = 'widget_sensor_props_v1';
+export const WIDGET_SENSOR_READINGS_KEY = 'widget_sensor_readings_v1';
 
 export const FORM_NAME_HOME = 'home_widget';
 export const FORM_NAME_SCENE = 'scene_widget';
@@ -51,11 +65,13 @@ export interface WidgetPayload {
   dev1Sub: string;
   dev1CanToggle: boolean;
   dev1IsOn: boolean;
+  dev1HasSensor: boolean;
   dev2Did: string;
   dev2Name: string;
   dev2Sub: string;
   dev2CanToggle: boolean;
   dev2IsOn: boolean;
+  dev2HasSensor: boolean;
 }
 
 export interface SceneWidgetPayload {
@@ -89,6 +105,180 @@ interface StoredQuickPowerProp {
 }
 
 export class WidgetSyncService {
+  private static sensorRefreshInFlight: boolean = false;
+
+  static saveSensorSnapshot(
+    context: common.Context,
+    propsPatch: Record<string, StoredSensorProp>,
+    readingsPatch: Record<string, StoredSensorReading>
+  ): void {
+    try {
+      const settingsPrefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
+      const propKeys = Object.keys(propsPatch);
+      const readingKeys = Object.keys(readingsPatch);
+      if (propKeys.length === 0 && readingKeys.length === 0) {
+        return;
+      }
+      let changed = false;
+      if (propKeys.length > 0) {
+        const mergedProps = WidgetSyncService.parseSensorProps(settingsPrefs.getSync(WIDGET_SENSOR_PROPS_KEY, ''));
+        let propsChanged = false;
+        for (let i = 0; i < propKeys.length; i++) {
+          const did = propKeys[i];
+          const incoming = propsPatch[did];
+          const prev = mergedProps[did];
+          if (prev === undefined ||
+            prev.tempSiid !== incoming.tempSiid ||
+            prev.tempPiid !== incoming.tempPiid ||
+            prev.tempUnit !== incoming.tempUnit ||
+            prev.humSiid !== incoming.humSiid ||
+            prev.humPiid !== incoming.humPiid ||
+            prev.humUnit !== incoming.humUnit) {
+            mergedProps[did] = incoming;
+            propsChanged = true;
+          }
+        }
+        if (propsChanged) {
+          settingsPrefs.putSync(WIDGET_SENSOR_PROPS_KEY, JSON.stringify(mergedProps));
+          changed = true;
+        }
+      }
+      if (readingKeys.length > 0) {
+        const mergedReadings = WidgetSyncService.parseSensorReadings(settingsPrefs.getSync(WIDGET_SENSOR_READINGS_KEY, ''));
+        for (const did of readingKeys) {
+          mergedReadings[did] = mergeSensorReading(mergedReadings[did], readingsPatch[did]);
+        }
+        settingsPrefs.putSync(WIDGET_SENSOR_READINGS_KEY, JSON.stringify(mergedReadings));
+        changed = true;
+      }
+      if (!changed) {
+        return;
+      }
+      settingsPrefs.flush().catch((): void => {
+      });
+      WidgetSyncService.refreshAllWidgets(context);
+    } catch (_err) {
+    }
+  }
+
+  static getCachedSensorSummaries(context: common.Context): Record<string, string> {
+    const result: Record<string, string> = {};
+    try {
+      const settingsPrefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
+      const readings = WidgetSyncService.parseSensorReadings(settingsPrefs.getSync(WIDGET_SENSOR_READINGS_KEY, ''));
+      const useFahrenheit = settingsPrefs.getSync(TEMPERATURE_FAHRENHEIT_KEY, false) === true;
+      const dids = Object.keys(readings);
+      for (let i = 0; i < dids.length; i++) {
+        const did = dids[i];
+        const summary = formatWidgetSensorSummary(readings[did], useFahrenheit);
+        if (summary.length > 0) {
+          result[did] = summary;
+        }
+      }
+    } catch (_err) {
+    }
+    return result;
+  }
+
+  /** 拉取桌面卡片上展示的环境传感器（温度计/温湿度计等）最新温湿度并推送刷新 */
+  static async refreshWidgetSensors(context: common.Context, formId: string = ''): Promise<void> {
+    if (WidgetSyncService.sensorRefreshInFlight) {
+      return;
+    }
+    WidgetSyncService.sensorRefreshInFlight = true;
+    try {
+      const settingsPrefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
+      const sensorProps = WidgetSyncService.parseSensorProps(settingsPrefs.getSync(WIDGET_SENSOR_PROPS_KEY, ''));
+      const targetFormIds: StoredFormEntry[] = formId.length > 0
+        ? [WidgetSyncService.getFormEntry(context, formId)]
+        : WidgetSyncService.loadForms(context);
+      const targetDidSet = new Set<string>();
+      for (let i = 0; i < targetFormIds.length; i++) {
+        const entry = targetFormIds[i];
+        if (entry.formName === FORM_NAME_SCENE) {
+          continue;
+        }
+        const payload = WidgetSyncService.buildPayload(context, entry.dimension);
+        if (payload.dev1Did.length > 0) {
+          targetDidSet.add(payload.dev1Did);
+        }
+        if (payload.dev2Did.length > 0) {
+          targetDidSet.add(payload.dev2Did);
+        }
+      }
+      if (targetDidSet.size === 0) {
+        return;
+      }
+
+      const devices = WidgetSyncService.loadCachedDevices(context);
+      const targetDids = Array.from(targetDidSet).filter((did: string) => {
+        const device = devices[did];
+        if (!device || device['online'] !== true) return false;
+        // 升级前添加的卡片可能尚未由首页建立传感器索引。
+        const water = widgetWaterTemperature(String(device['model']));
+        if (water) sensorProps[did] = { tempSiid: water.siid, tempPiid: water.piid, tempUnit: water.unit };
+        return sensorProps[did] !== undefined;
+      });
+      if (!targetDids.length) return;
+      const controller = await xiaomiDataService.getDeviceController();
+      const readingsPatch: Record<string, StoredSensorReading> = {};
+      let updated = false;
+
+      for (let i = 0; i < targetDids.length; i++) {
+        const did = targetDids[i];
+        const prop = sensorProps[did];
+        const params: DevicePropertyParam[] = [];
+        const hasTemp = typeof prop.tempSiid === 'number' && typeof prop.tempPiid === 'number';
+        const hasHum = typeof prop.humSiid === 'number' && typeof prop.humPiid === 'number';
+        if (hasTemp) {
+          params.push({ did: did, siid: prop.tempSiid as number, piid: prop.tempPiid as number });
+        }
+        if (hasHum) {
+          params.push({ did: did, siid: prop.humSiid as number, piid: prop.humPiid as number });
+        }
+        if (params.length === 0) {
+          continue;
+        }
+        try {
+          const results = await controller.getProperties(did, params);
+          let tempVal: number | undefined = undefined;
+          let humVal: number | undefined = undefined;
+          for (let j = 0; j < results.length; j++) {
+            const item = results[j];
+            if (hasTemp && item.siid === prop.tempSiid && item.piid === prop.tempPiid) {
+              tempVal = parseFiniteSensorNumber(item.value);
+            } else if (hasHum && item.siid === prop.humSiid && item.piid === prop.humPiid) {
+              humVal = parseFiniteSensorNumber(item.value);
+            }
+          }
+          if (tempVal !== undefined || humVal !== undefined) {
+            readingsPatch[did] = {
+              tempValue: tempVal,
+              tempUnit: prop.tempUnit,
+              humValue: humVal,
+              humUnit: prop.humUnit,
+              tempUpdatedAt: tempVal !== undefined ? Date.now() : undefined,
+              humUpdatedAt: humVal !== undefined ? Date.now() : undefined
+            };
+            updated = true;
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          Logger.warn('widget sensor refresh failed did=%{public}s err=%{public}s', did, msg);
+        }
+      }
+
+      if (updated) {
+        WidgetSyncService.saveSensorSnapshot(context, {} as Record<string, StoredSensorProp>, readingsPatch);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      Logger.warn('widget refreshWidgetSensors error err=%{public}s', msg);
+    } finally {
+      WidgetSyncService.sensorRefreshInFlight = false;
+    }
+  }
+
   static registerForm(
     context: common.Context,
     formId: string,
@@ -261,11 +451,13 @@ export class WidgetSyncService {
       dev1Sub: '点击进入应用',
       dev1CanToggle: false,
       dev1IsOn: false,
+      dev1HasSensor: false,
       dev2Did: '',
       dev2Name: '',
       dev2Sub: '',
       dev2CanToggle: false,
-      dev2IsOn: false
+      dev2IsOn: false,
+      dev2HasSensor: false
     };
     try {
       const settingsPrefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
@@ -278,6 +470,8 @@ export class WidgetSyncService {
       const nameOverrides = WidgetSyncService.parseStringMap(settingsPrefs.getSync(NAME_OVERRIDES_KEY, ''));
       const powerProps = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
       const powerStates = WidgetSyncService.parseQuickPowerStates(settingsPrefs.getSync(QUICK_POWER_STATES_KEY, ''));
+      const sensorReadings = WidgetSyncService.parseSensorReadings(settingsPrefs.getSync(WIDGET_SENSOR_READINGS_KEY, ''));
+      const useFahrenheit = settingsPrefs.getSync(TEMPERATURE_FAHRENHEIT_KEY, false) === true;
 
       const cachePrefs = preferences.getPreferencesSync(context, { name: CACHE_STORE_NAME });
       const raw = cachePrefs.getSync(HOME_SNAPSHOT_KEY, '');
@@ -336,12 +530,13 @@ export class WidgetSyncService {
       const otherOnline: Array<Record<string, Object>> = [];
       if (typeof devicesRaw === 'string' && devicesRaw.length > 0) {
         const devicesMap = JSON.parse(devicesRaw) as Record<string, Record<string, Object>>;
+        const hidden = new Set<string>(WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, '')));
         // 按用户自选卡片设备顺序优先加入（即便设备暂离线也保留占位，方便知晓状态）
         const pinnedSet = new Set<string>();
         for (let i = 0; i < pinnedDids.length; i++) {
           const did = pinnedDids[i];
           const dev = devicesMap[did];
-          if (dev !== undefined) {
+          if (dev !== undefined && !hidden.has(did)) {
             pinnedList.push(dev);
             pinnedSet.add(did);
           }
@@ -350,7 +545,7 @@ export class WidgetSyncService {
         for (let i = 0; i < keys.length; i++) {
           const did = keys[i];
           const d = devicesMap[did];
-          if (d === undefined) {
+          if (d === undefined || hidden.has(did)) {
             continue;
           }
           if (allowedDids !== null && allowedDids.size > 0 && !allowedDids.has(did)) {
@@ -402,6 +597,10 @@ export class WidgetSyncService {
       const dev2CanToggle = dev2Online && dev2Prop !== undefined && dev2Prop.used;
       const dev1State = dev1Online && dev1Did.length > 0 ? powerStates[dev1Did] : undefined;
       const dev2State = dev2Online && dev2Did.length > 0 ? powerStates[dev2Did] : undefined;
+      const dev1SensorSummary = dev1Online && dev1Did.length > 0
+        ? formatWidgetSensorSummary(sensorReadings[dev1Did], useFahrenheit) : '';
+      const dev2SensorSummary = dev2Online && dev2Did.length > 0
+        ? formatWidgetSensorSummary(sensorReadings[dev2Did], useFahrenheit) : '';
 
       return {
         homeName: homeName,
@@ -410,14 +609,16 @@ export class WidgetSyncService {
         isCompact: isCompact,
         dev1Did: dev1Did,
         dev1Name: WidgetSyncService.resolveDeviceName(dev1, nameOverrides, '暂无在线设备'),
-        dev1Sub: WidgetSyncService.resolveDeviceSub(dev1, dev1State),
+        dev1Sub: WidgetSyncService.resolveDeviceSub(dev1, dev1State, dev1SensorSummary),
         dev1CanToggle: dev1CanToggle,
         dev1IsOn: dev1State === true,
+        dev1HasSensor: dev1SensorSummary.length > 0,
         dev2Did: dev2Did,
         dev2Name: dev2 !== undefined ? WidgetSyncService.resolveDeviceName(dev2, nameOverrides, '') : '',
-        dev2Sub: dev2 !== undefined ? WidgetSyncService.resolveDeviceSub(dev2, dev2State) : '',
+        dev2Sub: dev2 !== undefined ? WidgetSyncService.resolveDeviceSub(dev2, dev2State, dev2SensorSummary) : '',
         dev2CanToggle: dev2CanToggle,
-        dev2IsOn: dev2State === true
+        dev2IsOn: dev2State === true,
+        dev2HasSensor: dev2SensorSummary.length > 0
       };
     } catch (_err) {
       return fallback;
@@ -464,7 +665,7 @@ export class WidgetSyncService {
       const powerProps = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
       const powerStates = WidgetSyncService.parseQuickPowerStates(settingsPrefs.getSync(QUICK_POWER_STATES_KEY, ''));
       const prop = powerProps[did];
-      if (prop === undefined || !prop.used) {
+      if (!prop?.used || WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, '')).includes(did)) {
         WidgetSyncService.updateSingleForm(context, formId);
         return;
       }
@@ -475,7 +676,11 @@ export class WidgetSyncService {
         const live = await controller.getProperty(did, prop.siid, prop.piid);
         current = switchState(live);
       }
-      const nextState = current === undefined ? true : !current;
+      if (current === undefined || WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, '')).includes(did)) {
+        WidgetSyncService.updateSingleForm(context, formId);
+        return;
+      }
+      const nextState = !current;
 
       // 乐观更新卡片显示，再下发指令，失败时回滚
       const optimistic = WidgetSyncService.cloneBoolMap(powerStates);
@@ -558,20 +763,27 @@ export class WidgetSyncService {
 
   private static resolveDeviceSub(
     device: Record<string, Object> | undefined,
-    powerOn: boolean | undefined
+    powerOn: boolean | undefined,
+    sensorSummary: string
   ): string {
     if (device === undefined) {
       return '点击打开智居';
     }
     const room = typeof device['roomName'] === 'string' ? (device['roomName'] as string) : '';
-    if (device['online'] !== true) {
-      return room.length > 0 ? `离线 · ${room}` : '离线';
+    return resolveWidgetDeviceSub(device['online'] === true, room, powerOn, sensorSummary);
+  }
+
+  private static loadCachedDevices(context: common.Context): Record<string, Record<string, Object>> {
+    try {
+      const cachePrefs = preferences.getPreferencesSync(context, { name: CACHE_STORE_NAME });
+      const raw = cachePrefs.getSync(HOME_SNAPSHOT_KEY, '');
+      if (typeof raw !== 'string' || !raw) return {};
+      const snapshot = JSON.parse(raw) as Record<string, Object>;
+      const devices = snapshot['devicesJson'];
+      if (typeof devices === 'string' && devices) return JSON.parse(devices) as Record<string, Record<string, Object>>;
+    } catch (_err) {
     }
-    if (powerOn !== undefined) {
-      const stateText = powerOn ? '已开启' : '已关闭';
-      return room.length > 0 ? `${stateText} · ${room}` : stateText;
-    }
-    return room.length > 0 ? room : '在线';
+    return {};
   }
 
   private static loadForms(context: common.Context): StoredFormEntry[] {
@@ -642,6 +854,28 @@ export class WidgetSyncService {
       return JSON.parse(raw) as Record<string, boolean>;
     } catch (_err) {
       return {} as Record<string, boolean>;
+    }
+  }
+
+  private static parseSensorProps(raw: Object): Record<string, StoredSensorProp> {
+    if (typeof raw !== 'string' || raw.length === 0) {
+      return {} as Record<string, StoredSensorProp>;
+    }
+    try {
+      return JSON.parse(raw) as Record<string, StoredSensorProp>;
+    } catch (_err) {
+      return {} as Record<string, StoredSensorProp>;
+    }
+  }
+
+  private static parseSensorReadings(raw: Object): Record<string, StoredSensorReading> {
+    if (typeof raw !== 'string' || raw.length === 0) {
+      return {} as Record<string, StoredSensorReading>;
+    }
+    try {
+      return JSON.parse(raw) as Record<string, StoredSensorReading>;
+    } catch (_err) {
+      return {} as Record<string, StoredSensorReading>;
     }
   }
 

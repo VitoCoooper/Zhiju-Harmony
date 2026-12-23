@@ -216,10 +216,14 @@ export function cardGlassBorderWidth(glassEnabled: boolean): number {
 export class ImmersiveMaterialModifier implements AttributeModifier<CommonAttribute> {
   applyNormalAttribute(instance: CommonAttribute): void {
     if (supportsApi26ImmersiveMaterial()) {
-      instance.systemMaterial(new uiMaterial.ImmersiveMaterial({
-        style: uiMaterial.ImmersiveStyle.REGULAR,
-        applyShadow: true
-      }));
+      try {
+        instance.systemMaterial(new uiMaterial.ImmersiveMaterial({
+          style: uiMaterial.ImmersiveStyle.REGULAR,
+          applyShadow: true
+        }));
+      } catch (_err) {
+        instance.backgroundColor(Color.White);
+      }
     } else {
       instance.backgroundColor(Color.White);
     }
@@ -250,6 +254,56 @@ export function sheetSystemMaterial(): uiMaterial.Material | undefined {
   } catch (_err) {
     return undefined;
   }
+}
+
+/**
+ * 安全应用 HarmonyOS 7 (API 26) systemMaterial 的 AttributeModifier。
+ * 在 HarmonyOS 5 / 6（API 12 ~ 25）上直接跳过 .systemMaterial() 调用，避免运行时报方法不存在。
+ */
+export class SafeSystemMaterialModifier implements AttributeModifier<CommonAttribute> {
+  private material: uiMaterial.Material | undefined;
+
+  constructor(material: uiMaterial.Material | undefined) {
+    this.material = material;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (!isApi26OrAbove()) {
+      return;
+    }
+    try {
+      // API 26 上传入 undefined 才能移除已经应用的材质。
+      instance.systemMaterial(this.material);
+    } catch (_err) {
+      // 低版本系统或设备不支持时静默降级为磨砂背景
+    }
+  }
+}
+
+export function cardMaterialModifier(
+  glassEnabled: boolean,
+  immersiveLightEnabled: boolean,
+  isDark: boolean,
+  isAccent: boolean = false,
+  interactive: boolean = false
+): AttributeModifier<CommonAttribute> {
+  return new SafeSystemMaterialModifier(
+    buildCardSystemMaterial(glassEnabled, immersiveLightEnabled, isDark, isAccent, interactive)
+  );
+}
+
+export function pillMaterialModifier(
+  glassEnabled: boolean,
+  immersiveLightEnabled: boolean,
+  isDark: boolean
+): AttributeModifier<CommonAttribute> {
+  return new SafeSystemMaterialModifier(
+    buildPillSystemMaterial(glassEnabled, immersiveLightEnabled, isDark)
+  );
+}
+
+export function safeMaterialModifier(material: uiMaterial.Material | undefined): AttributeModifier<CommonAttribute> {
+  return new SafeSystemMaterialModifier(material);
 }
 
 export function sheetBlurStyle(): BlurStyle | undefined {

@@ -22,7 +22,8 @@
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { parseMIoTSpecInstance, parseMijiaSpecPageJson } from '../main/ets/models/MIotSpecModels';
 import { MijiaApiClient, MijiaAuthData } from '../main/ets/cloud/MijiaApiClient';
-import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankWarningBits, tankReading, validTankPeriod } from '../main/ets/utils/TankDisplay';
+import { pumpWarnings, TankPlanWarning, TankTimerKind, TankPlan, timerRequest, planTime, readTankPlans, tankPlanConflict, changeTankPlan } from '../main/ets/cloud/TankTimer';
+import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankTempSaveOrder, tankWarningBits, tankReading, validTankPeriod } from '../main/ets/utils/TankDisplay';
 import { routerAddress, isLightDevice, parseXiaomiDevice, parseXiaomiHome } from '../main/ets/models/XiaomiHomeModels';
 import { calcGroupId } from '../main/ets/utils/CryptoUtils';
 import {
@@ -47,6 +48,14 @@ import { extractProductIconUrl, isIconMissExpired } from '../main/ets/services/D
 import { isRetryableReadUri } from '../main/ets/cloud/MijiaApiClient';
 import { hasCjkText, resolveAppFontFamily } from '../main/ets/utils/CustomFonts';
 import { resolveHoldingHandState, resolveOperatingHandState } from '../main/ets/services/HoldingHandService';
+import {
+  widgetWaterTemperature,
+  mergeSensorReading,
+  formatWidgetSensorSummary,
+  formatWidgetSensorValue,
+  parseFiniteSensorNumber,
+  resolveWidgetDeviceSub
+} from '../main/ets/utils/WidgetSensorUtils';
 
 interface RawHome {
   id: string;
@@ -94,6 +103,28 @@ interface RawProperty {
 
 interface TestPayload {
   value: boolean;
+}
+
+class FeedFixture extends MijiaApiClient {
+  writes: number = 0;
+  async request(uri: string, data: Object): Promise<Record<string, Object>> {
+    const row = timerRequest('tank', { id: 8, hour: 8, minute: 0, days: 21, amount: 1, enabled: true });
+    row['us_id'] = 8;
+    const other: Record<string, Object> = { 'identify': 'light' };
+    return { '0': row, '1': other };
+  }
+  async getProperties(params: Object[]): Promise<Object[]> {
+    const props: Record<string, Object>[] = [
+      { 'did': 'tank', 'siid': 7, 'piid': 1, 'value': false },
+      { 'did': 'tank', 'siid': 6, 'piid': 3, 'value': true },
+      { 'did': 'tank', 'siid': 6, 'piid': 11, 'value': 5 }
+    ];
+    return props;
+  }
+  async requestResult(uri: string, data: Object): Promise<Object> {
+    this.writes++;
+    return true;
+  }
 }
 
 class MessageFixture extends MijiaApiClient {
@@ -165,6 +196,177 @@ export default function localUnitTest() {
     afterAll(() => {
     });
 
+    it('unsupportedTimerIsIsolated', 0, () => {
+      const plan: TankPlan = { id: 1, hour: 8, minute: 0, days: 21, enabled: true, amount: 1 };
+      const normal = timerRequest('tank', plan);
+      normal['us_id'] = 1;
+      const special = timerRequest('tank', plan);
+      special['us_id'] = 2;
+      const setting = special['setting'] as Record<string, Object>;
+      setting['on_filter'] = 'cn_workday';
+      const broken: Record<string, Object> = { 'identify': 'feeder-timers', 'name': '缺少参数' };
+      const rows: Record<string, Object> = { 'a': special, 'b': normal, 'c': broken };
+      const list = readTankPlans('tank', rows);
+      expect(list.plans.length).assertEqual(1);
+      expect(list.plans[0].id).assertEqual(1);
+      expect(list.readOnly.length).assertEqual(2);
+      expect(list.readOnly[1]).assertEqual('缺少参数');
+    });
+
+    it('pumpDndAndFeedOverlap', 0, () => {
+      const pump: TankPlan = { id: 1, hour: 0, minute: 2, days: 1, enabled: true, pump: { off: 120, level: 0 } };
+      const feed: TankPlan = { id: 2, hour: 23, minute: 59, days: 64, enabled: true, amount: 1 };
+      const values: Record<string, Object> = {
+        '7.1': true, '7.2': '22:00:00-01:00:00', '8.3': 64, '6.3': true, '6.11': 5
+      };
+      expect(pumpWarnings([pump], [feed], values).length).assertEqual(2);
+      values['8.3'] = 1;
+      values['6.11'] = 1;
+      expect(pumpWarnings([pump], [feed], values).length).assertEqual(0);
+      values['7.1'] = false;
+      values['6.11'] = 10;
+      feed.enabled = false;
+      expect(pumpWarnings([pump], [feed], values).length).assertEqual(0);
+      pump.enabled = false;
+      expect(pumpWarnings([pump], [feed], {}).length).assertEqual(0);
+    });
+
+    it('pumpConflictStopsBeforeWrite', 0, async () => {
+      const client = new FeedFixture({
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      });
+      const plan: TankPlan = { id: 0, hour: 8, minute: 1, days: 1, enabled: true, pump: { off: 1200, level: 1 } };
+      let warned = false;
+      try {
+        await changeTankPlan(client, 'tank', null, plan);
+      } catch (e) {
+        warned = e instanceof TankPlanWarning && e.message.includes('08:00');
+      }
+      expect(warned).assertTrue();
+      expect(client.writes).assertEqual(0);
+    });
+
+    it('tankPumpTimer', 0, () => {
+      const pump: TankPlan = { id: 12, hour: 23, minute: 30, days: 64, enabled: false,
+        pump: { off: 45, level: 0 } };
+      const row = timerRequest('tank', pump);
+      row['us_id'] = 12;
+      const rows: Record<string, Object> = { '0': row };
+      const setting = row['setting'] as Record<string, Object>;
+      expect(setting['enable_timer']).assertEqual('0');
+      expect(setting['off_time']).assertEqual('45 0 * * 1');
+      const on = setting['on_param'] as Record<string, Object>[];
+      const off = setting['off_param'] as Record<string, Object>[];
+      expect(on[0]['siid']).assertEqual(2);
+      expect(on[0]['piid']).assertEqual(2);
+      expect(on[0]['value']).assertTrue();
+      expect(on[1]['piid']).assertEqual(3);
+      expect(on[1]['value']).assertEqual(0);
+      expect(off[0]['piid']).assertEqual(2);
+      expect(off[0]['value']).assertFalse();
+      expect(readTankPlans('tank', rows, TankTimerKind.Light).plans.length).assertEqual(0);
+      expect(readTankPlans('tank', rows).plans.length).assertEqual(0);
+      const plans = readTankPlans('tank', rows, TankTimerKind.Pump).plans;
+      expect(plans[0].pump?.level).assertEqual(0);
+      expect(planTime(plans[0])).assertEqual('23:30–次日 00:45');
+      const next: TankPlan = { id: 0, hour: 0, minute: 30, days: 1, enabled: true,
+        pump: { off: 90, level: 2 } };
+      expect(tankPlanConflict(plans, next)).assertFalse();
+      plans[0].enabled = true;
+      expect(tankPlanConflict(plans, next)).assertTrue();
+      off[0]['piid'] = 1;
+      expect(readTankPlans('tank', rows, TankTimerKind.Pump).readOnly.length).assertEqual(1);
+    });
+
+    it('tankLightTimer', 0, () => {
+      const light: TankPlan = { id: 7, hour: 8, minute: 0, days: 127, enabled: true,
+        light: { off: 720, mode: 3, brightness: 60 } };
+      const row = timerRequest('tank', light);
+      row['us_id'] = 7;
+      const feed = timerRequest('tank', { id: 8, hour: 8, minute: 0, days: 21, amount: 1, enabled: true });
+      feed['us_id'] = 8;
+      const rows: Record<string, Object> = { '0': row, '1': feed };
+      const plans = readTankPlans('tank', rows, TankTimerKind.Light).plans;
+      expect(plans.length).assertEqual(1);
+      expect(readTankPlans('tank', rows).plans[0].id).assertEqual(8);
+      expect(planTime(plans[0])).assertEqual('08:00–12:00');
+      expect(plans[0].light?.mode).assertEqual(3);
+      expect(plans[0].light?.brightness).assertEqual(60);
+      const setting = row['setting'] as Record<string, Object>;
+      expect(setting['on_method']).assertEqual('set_properties');
+      const off = setting['off_param'] as Record<string, Object>[];
+      expect(off[0]['value']).assertEqual(false);
+      off[0]['siid'] = 2;
+      expect(readTankPlans('tank', rows, TankTimerKind.Light).readOnly.length).assertEqual(1);
+    });
+
+    it('tankLightSundayOvernight', 0, () => {
+      const night: TankPlan = { id: 1, hour: 22, minute: 30, days: 64, enabled: true,
+        light: { off: 60, mode: 7, brightness: 10 } };
+      const row = timerRequest('tank', night);
+      row['us_id'] = 1;
+      const setting = row['setting'] as Record<string, Object>;
+      expect(setting['off_time']).assertEqual('0 1 * * 1');
+      const rows: Record<string, Object> = { '0': row };
+      const plans = readTankPlans('tank', rows, TankTimerKind.Light).plans;
+      expect(planTime(plans[0])).assertEqual('22:30–次日 01:00');
+      const next: TankPlan = { id: 0, hour: 0, minute: 15, days: 1, enabled: true,
+        light: { off: 120, mode: 0, brightness: 80 } };
+      expect(tankPlanConflict(plans, next)).assertTrue();
+      expect(tankPlanConflict([next], night)).assertTrue();
+      next.minute = 1;
+      next.hour = 1;
+      expect(tankPlanConflict(plans, next)).assertFalse();
+    });
+
+    it('feedPlanWeekAndAmount', 0, () => {
+      const draft: TankPlan = { id: 0, hour: 8, minute: 5, days: 85, amount: 3, enabled: false };
+      const row = timerRequest('tank', draft);
+      expect(row['us_id'] === undefined).assertTrue();
+      const setting = row['setting'] as Record<string, Object>;
+      expect(setting['on_time']).assertEqual('5 8 * * 1,3,5,0');
+      expect(setting['enable_timer']).assertEqual('0');
+      row['us_id'] = 42;
+      const rows: Record<string, Object> = { '0': row };
+      const plan = readTankPlans('tank', rows).plans[0];
+      expect(planTime(plan)).assertEqual('08:05');
+      expect(plan.days).assertEqual(85);
+      expect(plan.amount).assertEqual(3);
+      expect(plan.enabled).assertFalse();
+      expect(tankPlanConflict([plan], draft)).assertFalse();
+      plan.enabled = true;
+      expect(tankPlanConflict([plan], draft)).assertTrue();
+      draft.days = 2;
+      expect(tankPlanConflict([plan], draft)).assertFalse();
+      expect(readTankPlans('other', rows).readOnly.length).assertEqual(1);
+    });
+
+    it('feedPlanGuard', 0, async () => {
+      const client = new FeedFixture({
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      });
+      const stale: TankPlan = { id: 8, hour: 8, minute: 0, days: 21, amount: 2, enabled: true };
+      let reason = '';
+      try {
+        await changeTankPlan(client, 'tank', stale, null);
+      } catch (e) {
+        reason = (e as Error).message;
+      }
+      expect(reason).assertEqual('changed');
+      stale.id = 0;
+      try {
+        await changeTankPlan(client, 'tank', null, stale);
+      } catch (e) {
+        reason = (e as Error).message;
+      }
+      expect(reason).assertEqual('conflict');
+      expect(client.writes).assertEqual(0);
+      expect(isRetryableReadUri('/scene/edit')).assertFalse();
+      expect(isRetryableReadUri('/scene/delete')).assertFalse();
+    });
+
     it('tankMaintenance', 0, () => {
       expect(tankWarningBits(384, 0).join(',')).assertEqual('7,8');
       expect(tankWarningBits(384, 128).join(',')).assertEqual('8');
@@ -185,6 +387,14 @@ export default function localUnitTest() {
       expect(tankRangeValid('9.5', 10, 20)).assertFalse();
       expect(tankRangeValid('9.5', 41, 20)).assertFalse();
       expect(tankRangeValid('9.5', 25, undefined)).assertFalse();
+      expect(tankTempSaveOrder(26, 30, 20, 26).join(',')).assertEqual('9.5,9.4');
+      expect(tankTempSaveOrder(20, 41, 20, 26).length).assertEqual(0);
+      expect(tankTempSaveOrder(27, 30, 20, 26).join(',')).assertEqual('9.5,9.4');
+      expect(tankTempSaveOrder(15, 19, 20, 26).join(',')).assertEqual('9.4,9.5');
+      expect(tankTempSaveOrder(21, 26, 20, 26).join(',')).assertEqual('9.4');
+      expect(tankTempSaveOrder(20, 28, 20, 26).join(',')).assertEqual('9.5');
+      expect(tankTempSaveOrder(20, 26, 20, 26).length).assertEqual(0);
+      expect(tankTempSaveOrder(28, 26, 20, 26).length).assertEqual(0);
     });
 
     it('tankSettings', 0, () => {
@@ -566,6 +776,62 @@ export default function localUnitTest() {
       expect(resolveHoldingHandState(0).side).assertEqual('right');
       expect(resolveOperatingHandState(1).side).assertEqual('left');
       expect(resolveOperatingHandState(2).side).assertEqual('right');
+    });
+
+    it('widgetIndependentExpiry', 0, () => {
+      const old = mergeSensorReading(undefined, { tempValue: 21, humValue: 58, tempUpdatedAt: 1, humUpdatedAt: 1 });
+      const next = mergeSensorReading(old, { tempValue: 21, tempUpdatedAt: 3600001 });
+      expect(formatWidgetSensorSummary(next, false, 3600001)).assertEqual('21°C');
+      expect(formatWidgetSensorSummary(next, false, 7200001)).assertEqual('');
+      const hum = mergeSensorReading(next, { humValue: 45, humUpdatedAt: 7200001 });
+      expect(formatWidgetSensorSummary(hum, false, 7200001)).assertEqual('45%');
+      expect(formatWidgetSensorSummary({ tempValue: 25 }, false)).assertEqual('');
+    });
+
+    it('widgetFishWaterTemperature', 0, () => {
+      const water = widgetWaterTemperature('hfjh.fishbowl.m100');
+      expect(water?.siid).assertEqual(2);
+      expect(water?.piid).assertEqual(4);
+      expect(widgetWaterTemperature('other.model') === null).assertTrue();
+      const reading = formatWidgetSensorSummary({ tempValue: 22, tempUnit: water?.unit, tempUpdatedAt: Date.now() }, false);
+      expect(resolveWidgetDeviceSub(true, '客厅', true, reading)).assertEqual('已开启 · 22°C');
+      expect(resolveWidgetDeviceSub(true, '客厅', false, reading)).assertEqual('已关闭 · 22°C');
+      expect(resolveWidgetDeviceSub(false, '客厅', true, reading)).assertEqual('离线 · 客厅');
+      expect(formatWidgetSensorSummary({ tempValue: 22, tempUnit: water?.unit, tempUpdatedAt: Date.now() }, true)).assertEqual('71.6°F');
+    });
+
+    it('widgetSensorDisplay', 0, () => {
+      expect(parseFiniteSensorNumber(24.5)).assertEqual(24.5);
+      expect(parseFiniteSensorNumber('52')).assertEqual(52);
+      expect(parseFiniteSensorNumber(null) === undefined).assertTrue();
+      expect(parseFiniteSensorNumber('') === undefined).assertTrue();
+      expect(parseFiniteSensorNumber('  ') === undefined).assertTrue();
+      expect(parseFiniteSensorNumber(false) === undefined).assertTrue();
+      expect(parseFiniteSensorNumber(true) === undefined).assertTrue();
+      expect(parseFiniteSensorNumber(undefined) === undefined).assertTrue();
+
+      expect(formatWidgetSensorValue(24.5, 'celsius', false, true)).assertEqual('24.5°C');
+      expect(formatWidgetSensorValue(24, 'celsius', false, true)).assertEqual('24°C');
+      expect(formatWidgetSensorValue(25, 'celsius', true, true)).assertEqual('77°F');
+      expect(formatWidgetSensorValue(52, 'percentage', false, false)).assertEqual('52%');
+      expect(formatWidgetSensorValue(23.4, '', false, true)).assertEqual('23.4°C');
+      expect(formatWidgetSensorValue(48, '', false, false)).assertEqual('48%');
+
+      const summary = formatWidgetSensorSummary(
+        { tempValue: 24.5, tempUnit: 'celsius', tempUpdatedAt: Date.now(), humValue: 52, humUnit: 'percentage', humUpdatedAt: Date.now() },
+        false
+      );
+      expect(summary).assertEqual('24.5°C · 52%');
+      expect(formatWidgetSensorSummary({ tempValue: 24.5, tempUnit: 'celsius', tempUpdatedAt: Date.now() }, false)).assertEqual('24.5°C');
+      expect(formatWidgetSensorSummary({ humValue: 52, humUnit: 'percentage', humUpdatedAt: Date.now() }, false)).assertEqual('52%');
+      expect(formatWidgetSensorSummary(undefined, false)).assertEqual('');
+
+      expect(resolveWidgetDeviceSub(true, '客厅', undefined, summary)).assertEqual('24.5°C · 52%');
+      expect(resolveWidgetDeviceSub(true, '客厅', undefined, '')).assertEqual('客厅');
+      expect(resolveWidgetDeviceSub(true, '', undefined, '')).assertEqual('在线');
+      expect(resolveWidgetDeviceSub(true, '客厅', true, summary)).assertEqual('已开启 · 24.5°C · 52%');
+      expect(resolveWidgetDeviceSub(true, '客厅', false, '')).assertEqual('已关闭 · 客厅');
+      expect(resolveWidgetDeviceSub(false, '客厅', undefined, summary)).assertEqual('离线 · 客厅');
     });
   });
 }

@@ -35,6 +35,8 @@ import {
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
+  safeMaterialModifier,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -305,7 +307,7 @@ export struct PropertyControl {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
       .enabled(!this.busy)
       .stateStyles({ pressed: this.cardPressedStyle })
@@ -319,9 +321,9 @@ export struct PropertyControl {
       .borderRadius(this.nativeSurface ? 0 : HwRadius.control)
       .backgroundColor(this.nativeSurface ? Color.Transparent : surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
       .backgroundBlurStyle(this.nativeSurface ? BlurStyle.NONE : cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-      .systemMaterial(this.nativeSurface
+      .attributeModifier(safeMaterialModifier(this.nativeSurface
         ? undefined
-        : buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+        : buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false)))
       .clip(true)
       .enabled(!this.busy)
     }

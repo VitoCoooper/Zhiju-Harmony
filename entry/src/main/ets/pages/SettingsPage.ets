@@ -29,11 +29,12 @@ import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { holdingHandService } from '../services/HoldingHandService';
 import { HarmonyShareService } from '../services/HarmonyShareService';
+import { WidgetSyncService } from '../services/WidgetSyncService';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -165,6 +166,10 @@ struct SettingsPage {
     this.dualColumnMode = false;
     this.autoMultiColumn = false;
     this.temperatureFahrenheit = false;
+    try {
+      WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    } catch (_err) {
+    }
     this.temperatureShowUnit = false;
     this.infoShowMoreContent = true;
     this.infoRefreshInterval = '30';
@@ -240,6 +245,12 @@ struct SettingsPage {
   private updateBoolean(key: string, on: boolean): void {
     AppStorage.setOrCreate(key, on);
     AppSettingsStore.setBoolean(key, on);
+    if (key === 'temperatureFahrenheit') {
+      try {
+        WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      } catch (_err) {
+      }
+    }
   }
 
   build() {
@@ -289,7 +300,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/WidgetManagePage' }).catch((): void => {
@@ -327,7 +338,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 智感握姿单手适配
@@ -363,7 +374,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 碰一碰与隔空传送（HarmonyOS ShareKit 原生能力）
@@ -403,7 +414,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 优先局域网控制
@@ -437,7 +448,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 显示概览卡片
@@ -471,7 +482,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 按房间排序
@@ -505,7 +516,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 平滑切换
@@ -540,7 +551,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 华氏度
@@ -574,7 +585,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 温度额外显示单位
@@ -608,7 +619,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 信息页显示更多内容
@@ -642,7 +653,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 自动刷新间隔
@@ -682,7 +693,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
 
               // 背景与外观（自定义背景、字体等）
@@ -715,7 +726,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/AppearanceSettingsPage' });
@@ -750,7 +761,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.showClearAllDialog();
@@ -789,7 +800,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
 
                 Row({ space: 12 }) {
@@ -830,7 +841,7 @@ struct SettingsPage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
                 .clip(true)
               }
             }

@@ -23,10 +23,10 @@ import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -220,7 +220,7 @@ struct BackupRestorePage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.exportConfig();
@@ -254,7 +254,7 @@ struct BackupRestorePage {
                 width: cardGlassBorderWidth(this.glassCardEnabled),
                 color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
               .clip(true)
               .onClick(() => {
                 this.restoreConfig();

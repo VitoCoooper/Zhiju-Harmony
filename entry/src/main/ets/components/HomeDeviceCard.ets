@@ -9,10 +9,10 @@
 import { HwColor } from '../utils/DesignTokens';
 import {
   buildCardPointLightEffect,
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   deviceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -159,7 +159,7 @@ export struct HomeDeviceCard {
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
       .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-      .systemMaterial(buildCardSystemMaterial(
+      .attributeModifier(cardMaterialModifier(
         this.glassCardEnabled,
         this.immersiveLightEnabled,
         this.isDarkMode,

@@ -20,11 +20,13 @@ struct WidgetCard {
   @LocalStorageProp('dev1Sub') dev1Sub: string = '点击查看设备';
   @LocalStorageProp('dev1CanToggle') dev1CanToggle: boolean = false;
   @LocalStorageProp('dev1IsOn') dev1IsOn: boolean = false;
+  @LocalStorageProp('dev1HasSensor') dev1HasSensor: boolean = false;
   @LocalStorageProp('dev2Did') dev2Did: string = '';
   @LocalStorageProp('dev2Name') dev2Name: string = '';
   @LocalStorageProp('dev2Sub') dev2Sub: string = '';
   @LocalStorageProp('dev2CanToggle') dev2CanToggle: boolean = false;
   @LocalStorageProp('dev2IsOn') dev2IsOn: boolean = false;
+  @LocalStorageProp('dev2HasSensor') dev2HasSensor: boolean = false;
 
   private openApp(deviceDid: string): void {
     if (deviceDid.length > 0) {
@@ -67,6 +69,30 @@ struct WidgetCard {
         deviceDid: deviceDid
       }
     });
+  }
+
+  private subDotColor(isOn: boolean, canToggle: boolean, hasSensor: boolean): string {
+    if (isOn) {
+      return '#10B981';
+    }
+    if (!canToggle && hasSensor) {
+      return '#0EA5E9';
+    }
+    return '#94A3B8';
+  }
+
+  private subTextColor(isOn: boolean, canToggle: boolean, hasSensor: boolean): string {
+    if (isOn) {
+      return '#059669';
+    }
+    if (!canToggle && hasSensor) {
+      return '#0369A1';
+    }
+    return '#7A8494';
+  }
+
+  private subFontWeight(isOn: boolean, canToggle: boolean, hasSensor: boolean): FontWeight {
+    return (isOn || (!canToggle && hasSensor)) ? FontWeight.Medium : FontWeight.Normal;
   }
 
   @Builder
@@ -140,11 +166,11 @@ struct WidgetCard {
             Circle()
               .width(6)
               .height(6)
-              .fill(this.dev1IsOn ? '#10B981' : '#94A3B8')
+              .fill(this.subDotColor(this.dev1IsOn, this.dev1CanToggle, this.dev1HasSensor))
             Text(this.dev1Sub)
               .fontSize(11)
-              .fontWeight(this.dev1IsOn ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.dev1IsOn ? '#059669' : '#7A8494')
+              .fontWeight(this.subFontWeight(this.dev1IsOn, this.dev1CanToggle, this.dev1HasSensor))
+              .fontColor(this.subTextColor(this.dev1IsOn, this.dev1CanToggle, this.dev1HasSensor))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
@@ -185,11 +211,11 @@ struct WidgetCard {
               Circle()
                 .width(6)
                 .height(6)
-                .fill(this.dev1IsOn ? '#10B981' : '#94A3B8')
+                .fill(this.subDotColor(this.dev1IsOn, this.dev1CanToggle, this.dev1HasSensor))
               Text(this.dev1Sub)
                 .fontSize(11)
-                .fontWeight(this.dev1IsOn ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.dev1IsOn ? '#059669' : '#7A8494')
+                .fontWeight(this.subFontWeight(this.dev1IsOn, this.dev1CanToggle, this.dev1HasSensor))
+                .fontColor(this.subTextColor(this.dev1IsOn, this.dev1CanToggle, this.dev1HasSensor))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
@@ -230,11 +256,11 @@ struct WidgetCard {
                 Circle()
                   .width(6)
                   .height(6)
-                  .fill(this.dev2IsOn ? '#10B981' : '#94A3B8')
+                  .fill(this.subDotColor(this.dev2IsOn, this.dev2CanToggle, this.dev2HasSensor))
                 Text(this.dev2Sub)
                   .fontSize(11)
-                  .fontWeight(this.dev2IsOn ? FontWeight.Medium : FontWeight.Normal)
-                  .fontColor(this.dev2IsOn ? '#059669' : '#7A8494')
+                  .fontWeight(this.subFontWeight(this.dev2IsOn, this.dev2CanToggle, this.dev2HasSensor))
+                  .fontColor(this.subTextColor(this.dev2IsOn, this.dev2CanToggle, this.dev2HasSensor))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)

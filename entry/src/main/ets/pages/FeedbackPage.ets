@@ -21,10 +21,10 @@
 
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -311,7 +311,7 @@ struct FeedbackPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Column({ space: 12 }) {
@@ -381,7 +381,7 @@ struct FeedbackPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
 
             Row({ space: 10 }) {
@@ -408,7 +408,7 @@ struct FeedbackPage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
             .onClick(() => {
               this.showTutorialSheet = true;

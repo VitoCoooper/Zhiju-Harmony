@@ -40,12 +40,16 @@ import {
   translateMiotText
 } from '../components/CapabilityRenderer';
 import { celsiusToFahrenheit, isCelsiusUnit } from '../utils/TemperatureDisplay';
+import { TankPlan, TankTimerKind, pumpWarnings } from '../cloud/TankTimer';
+import { TankPlans } from '../components/TankPlans';
 import { PropertyControl } from '../components/PropertyControl';
 import { DeviceController } from '../controllers/DeviceController';
 import { DevicePropertyParam, DevicePropertyResult } from '../controllers/DeviceTransport';
 import { DeviceEvent } from '../events/DeviceEventBus';
 import { MIoTSpecInstance } from '../models/MIotSpecModels';
 import { routerAddress, XiaomiDevice, XiaomiHome } from '../models/XiaomiHomeModels';
+import { WidgetSyncService } from '../services/WidgetSyncService';
+import { parseFiniteSensorNumber, StoredSensorReading, widgetWaterTemperature } from '../utils/WidgetSensorUtils';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { Logger } from '../utils/Logger';
@@ -55,16 +59,16 @@ import { IconCircleButton } from '../components/IconCircleButton';
 import { AboutDeviceRouteParam, DeviceDetailRouteParam } from '../models/NavRouteParams';
 import { RoomStore, UserRoom } from '../storage/RoomStore';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
-import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankLabels, tankMask, tankReading, tankSectionNames, tankWarningBits,
+import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankLabels, tankMask, tankReading, tankSectionNames, tankTempSaveOrder, tankWarningBits,
   tankWarnings, validTankPeriod } from '../utils/TankDisplay';
 import { DeviceOverrideStore } from '../storage/DeviceOverrideStore';
 import { HarmonyShareService, SmartSharePayload } from '../services/HarmonyShareService';
 import { Haptic } from '../utils/Haptic';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -155,9 +159,12 @@ export struct DeviceDetailPage {
   @State deviceControlSections: DeviceControlSection[] = [];
   @State extendedDeviceSections: DeviceControlSection[] = [];
   @State detailKind: string = '';
+  @State pumpPlans: TankPlan[] = [];
+  @State feedPlans: TankPlan[] = [];
   @State tankDrafts: PropertyValueState[] = [];
   @State tankPrevious: PropertyValueState[] = [];
   @State previewRgb: number | undefined = undefined;
+  @State showTankDiagnostics: boolean = false;
   @State lightModes: TankMode[] = [];
   private propertyWriteVersion: number = 0;
   private propertyWriteVersions: Map<string, number> = new Map();
@@ -273,7 +280,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -534,7 +541,7 @@ export struct DeviceDetailPage {
       for (const control of result) {
         const key = control.siid + '.' + control.piid;
         control.label = tankLabels[key] ?? control.label;
-        control.isCommon = [2, 10, 11, 15].includes(control.siid) && key !== '15.5';
+        control.isCommon = [2, 10, 11, 15].includes(control.siid);
         if (key === '6.2') control.unit = '份';
         if (key === '4.6') control.unit = '%';
       }
@@ -735,6 +742,15 @@ export struct DeviceDetailPage {
       }
       this.values = newValues;
       if (this.device?.model === 'hfjh.fishbowl.m100') {
+        const water = widgetWaterTemperature(this.device.model);
+        if (water) {
+          const temperature = parseFiniteSensorNumber(valueMap.get(water.siid + '.' + water.piid));
+          if (temperature !== undefined) {
+            const readings: Record<string, StoredSensorReading> = {};
+            readings[this.did] = { tempValue: temperature, tempUnit: water.unit, tempUpdatedAt: now };
+            WidgetSyncService.saveSensorSnapshot(this.getUIContext().getHostContext() as common.UIAbilityContext, {}, readings);
+          }
+        }
         const mode = allControls.find((c: PropertyControlDescriptor) => c.siid === 15 && c.piid === 2);
         if (mode && (valueMap.get('4.1') || !this.lightModes.length)) {
           this.lightModes = tankModes(valueMap.get('4.1'), mode.optionValues);
@@ -777,19 +793,19 @@ export struct DeviceDetailPage {
     return undefined;
   }
 
-  async setValue(control: PropertyControlDescriptor, value: Object): Promise<void> {
+  async setValue(control: PropertyControlDescriptor, value: Object): Promise<boolean> {
     if (this.controller === null || this.offline) {
       this.errorMessage = '设备离线';
-      return;
+      return false;
     }
     const key = `${control.siid}.${control.piid}`;
     if (!control.writable || this.writingProperties.includes(key)) {
-      return;
+      return false;
     }
     this.errorMessage = '';
     if (this.device?.model === 'hfjh.fishbowl.m100' && key === '7.2' && !validTankPeriod(String(value))) {
       this.getUIContext().getPromptAction().showToast({ message: '请按 22:00:00-07:00:00 格式填写时段' });
-      return;
+      return false;
     }
     const previous: Object | undefined = this.getValue(control);
     this.writingProperties = this.writingProperties.concat([key]);
@@ -801,13 +817,13 @@ export struct DeviceDetailPage {
         const current = await this.controller.getProperty(this.did, control.siid, control.piid);
         if (current === undefined || current === null) {
           this.getUIContext().getPromptAction().showToast({ message: '暂时无法核对当前设置，未保存' });
-          return;
+          return false;
         }
         if (current !== previous) {
           this.updateValueState(key, current);
           this.cancelTankDraft(key);
           this.getUIContext().getPromptAction().showToast({ message: '设备设置已变化，已刷新，请重新选择' });
-          return;
+          return false;
         }
       }
       await this.controller.setProperty(this.did, control.siid, control.piid, value);
@@ -848,6 +864,7 @@ export struct DeviceDetailPage {
         this.schedulePostWriteRefresh(needsFollowUp ? 700 : 0, true);
       }
     }
+    return writeSucceeded;
   }
 
   async callAction(action: ActionControlDescriptor): Promise<void> {
@@ -1708,7 +1725,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
     }
   }
@@ -1947,11 +1964,17 @@ export struct DeviceDetailPage {
     toggle: PropertyControlDescriptor | null,
     modeSelect: PropertyControlDescriptor | null
   ): PropertyControlDescriptor[] {
+    const isFishbowl = this.device?.model === 'hfjh.fishbowl.m100';
+    const isStreamMode = Number(this.valueByKey('15.2')) === 1;
     return section.controls.filter((c: PropertyControlDescriptor): boolean => {
       if (toggle !== null && c.siid === toggle.siid && c.piid === toggle.piid) {
         return false;
       }
       if (modeSelect !== null && c.siid === modeSelect.siid && c.piid === modeSelect.piid) {
+        return false;
+      }
+      // 鱼缸流光速度（15.5）仅在「流光」模式下显示，避免平时干扰
+      if (isFishbowl && c.siid === 15 && c.piid === 5 && !isStreamMode) {
         return false;
       }
       return c.type !== CapabilityControlType.READOUT || this.hasReadableValue(c);
@@ -2099,26 +2122,78 @@ export struct DeviceDetailPage {
     return this.tankDrafts.find((item: PropertyValueState) => item.key === key)?.value ?? this.getValue(control);
   }
 
+  private isTankStagedKey(key: string): boolean {
+    return key === '4.5' || key === '7.2' || key === '8.3' || key === '9.4' || key === '9.5';
+  }
+
   private editSetting(control: PropertyControlDescriptor, value: Object): void {
-    if (this.device?.model !== 'hfjh.fishbowl.m100' || control.isCommon) {
+    const key = control.siid + '.' + control.piid;
+    if (this.device?.model !== 'hfjh.fishbowl.m100' || control.isCommon || !this.isTankStagedKey(key)) {
       this.setValue(control, value);
       return;
     }
-    const key = control.siid + '.' + control.piid;
     const rest = this.tankDrafts.filter((item: PropertyValueState) => item.key !== key);
     if (value !== this.getValue(control)) rest.push({ key: key, value: value });
     this.tankDrafts = rest;
   }
 
-  private saveTankEdit(control: PropertyControlDescriptor): void {
-    const value = this.tankEditValue(control);
-    const key = control.siid + '.' + control.piid;
-    if (value === undefined || value === this.getValue(control) || !this.hasReadableValue(control)) return;
-    if ((key === '9.4' || key === '9.5') &&
-      !tankRangeValid(key, Number(value), this.valueByKey(key === '9.4' ? '9.5' : '9.4'))) {
-      this.getUIContext().getPromptAction().showToast({ message: '请先确认温度下限低于上限，分别保存两项设置' });
+  private findExtendedByKey(key: string): PropertyControlDescriptor | null {
+    for (let i = 0; i < this.extendedControls.length; i++) {
+      const c = this.extendedControls[i];
+      if (`${c.siid}.${c.piid}` === key) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  private tankTempText(val: Object | undefined): string {
+    if (typeof val !== 'number' || Number.isNaN(val)) {
+      return '--';
+    }
+    if (this.temperatureFahrenheit) {
+      const f = Math.round(celsiusToFahrenheit(val) * 10) / 10;
+      return `${Number.isInteger(f) ? String(f) : f.toFixed(1)}°F`;
+    }
+    return `${val}°C`;
+  }
+
+  private async saveTankTempRange(minCtrl: PropertyControlDescriptor, maxCtrl: PropertyControlDescriptor): Promise<void> {
+    const curMin = this.getValue(minCtrl);
+    const curMax = this.getValue(maxCtrl);
+    const nextMin = Number(this.tankEditValue(minCtrl));
+    const nextMax = Number(this.tankEditValue(maxCtrl));
+    if (typeof curMin !== 'number' || typeof curMax !== 'number') {
+      this.getUIContext().getPromptAction().showToast({ message: '暂未读到完整温度范围，请刷新后重试' });
       return;
     }
+    if (!tankRangeValid('9.4', nextMin, nextMax) || !tankRangeValid('9.5', nextMax, nextMin)) {
+      this.getUIContext().getPromptAction().showToast({ message: '温度下限需低于温度上限' });
+      return;
+    }
+    const order = tankTempSaveOrder(nextMin, nextMax, curMin, curMax);
+    if (order.length === 0) {
+      this.cancelTankDraft('9.4');
+      this.cancelTankDraft('9.5');
+      return;
+    }
+    for (let i = 0; i < order.length; i++) {
+      const key = order[i];
+      const ctrl = key === '9.4' ? minCtrl : maxCtrl;
+      const target = key === '9.4' ? nextMin : nextMax;
+      if (!await this.setValue(ctrl, target)) {
+        if (i > 0) {
+          this.getUIContext().getPromptAction().showToast({ message: '仅保存了温度' +
+            (order[0] === '9.4' ? '下限' : '上限') + '，请核对后重试' });
+        }
+        return;
+      }
+    }
+  }
+
+  private saveTankEdit(control: PropertyControlDescriptor): void {
+    const value = this.tankEditValue(control);
+    if (value === undefined || value === this.getValue(control) || !this.hasReadableValue(control)) return;
     this.setValue(control, value);
   }
 
@@ -2129,10 +2204,738 @@ export struct DeviceDetailPage {
 
   private tankSettingText(control: PropertyControlDescriptor, value: Object | undefined): string {
     const key = control.siid + '.' + control.piid;
+    if (key === '7.2') return String(value).replace(/:00(?=-|$)/g, '').replace('-', ' 至 ');
     if (key === '8.3') return tankDays(value);
     if (key === '4.5' && typeof value === 'number') return '#' + value.toString(16).padStart(6, '0').toUpperCase();
     if (key === '8.5') return this.lightModes.find((m: TankMode) => m.id === value)?.name ?? '未识别';
     return this.groupValueText(control, value);
+  }
+
+  @Builder
+  tankCardHeader(icon: Resource, title: string, subtitle: string) {
+    Row({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Image(icon)
+          .width(18)
+          .height(18)
+          .objectFit(ImageFit.Contain)
+      }
+      .width(30)
+      .height(30)
+      .borderRadius(15)
+      .backgroundColor(HwColor.accentFill)
+
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(HwColor.textPrimary)
+        if (subtitle.length > 0) {
+          Text(subtitle)
+            .fontSize(12)
+            .fontColor(HwColor.textSecondary)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  tankToggleRow(control: PropertyControlDescriptor, title: string, subtitle: string) {
+    Row({ space: 12 }) {
+      Column({ space: 3 }) {
+        Text(title)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(HwColor.textPrimary)
+        if (subtitle.length > 0) {
+          Text(subtitle)
+            .fontSize(12)
+            .lineHeight(17)
+            .fontColor(HwColor.textSecondary)
+        }
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (this.writingProperties.includes(`${control.siid}.${control.piid}`)) {
+        LoadingProgress().width(20).height(20).color(HwColor.primary)
+      }
+      Toggle({ type: ToggleType.Switch, isOn: this.powerState(control) === true })
+        .selectedColor(HwColor.primary)
+        .width(44)
+        .height(26)
+        .enabled(control.writable && !this.writingProperties.includes(`${control.siid}.${control.piid}`))
+        .onChange((isOn: boolean) => {
+          if (this.powerState(control) !== isOn) {
+            this.setValue(control, isOn);
+          }
+        })
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  tankSegmentRow(control: PropertyControlDescriptor, title: string) {
+    Row({ space: 10 }) {
+      Text(title)
+        .fontSize(14)
+        .fontColor(HwColor.textPrimary)
+        .layoutWeight(1)
+      Row({ space: 4 }) {
+        ForEach(control.options, (label: string, idx?: number) => {
+          Text(label)
+            .fontSize(12)
+            .fontWeight(this.getValue(control) === control.optionValues[idx ?? 0] ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.getValue(control) === control.optionValues[idx ?? 0] ? HwColor.primary : HwColor.textSecondary)
+            .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+            .borderRadius(10)
+            .backgroundColor(this.getValue(control) === control.optionValues[idx ?? 0]
+              ? (this.isDarkMode ? '#2A3848' : '#FFFFFF')
+              : Color.Transparent)
+            .onClick(() => {
+              const targetVal = control.optionValues[idx ?? 0];
+              if (this.getValue(control) !== targetVal && control.writable) {
+                Haptic.soft();
+                this.setValue(control, targetVal);
+              }
+            })
+        }, (label: string, idx?: number) => `seg_${control.siid}_${control.piid}_${idx ?? 0}`)
+      }
+      .padding(3)
+      .borderRadius(12)
+      .backgroundColor(this.isDarkMode ? '#1A2430' : '#EDF2F7')
+    }
+    .width('100%')
+    .padding({ top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+    .enabled(!this.writingProperties.includes(`${control.siid}.${control.piid}`))
+  }
+
+  @Builder
+  tankStepperRow(title: string, displayText: string, canMinus: boolean, canPlus: boolean, onMinus: () => void, onPlus: () => void) {
+    Row({ space: 10 }) {
+      Text(title)
+        .fontSize(14)
+        .fontColor(HwColor.textPrimary)
+        .layoutWeight(1)
+      Row({ space: 8 }) {
+        Text('−')
+          .width(30)
+          .height(30)
+          .fontSize(18)
+          .textAlign(TextAlign.Center)
+          .borderRadius(15)
+          .fontColor(canMinus ? HwColor.primary : HwColor.textSecondary)
+          .backgroundColor(this.isDarkMode ? '#222F3D' : '#EDF2F7')
+          .opacity(canMinus ? 1 : 0.4)
+          .onClick(() => {
+            if (canMinus) {
+              Haptic.soft();
+              onMinus();
+            }
+          })
+        Text(displayText)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(HwColor.textPrimary)
+          .constraintSize({ minWidth: 54 })
+          .textAlign(TextAlign.Center)
+        Text('+')
+          .width(30)
+          .height(30)
+          .fontSize(18)
+          .textAlign(TextAlign.Center)
+          .borderRadius(15)
+          .fontColor(canPlus ? HwColor.primary : HwColor.textSecondary)
+          .backgroundColor(this.isDarkMode ? '#222F3D' : '#EDF2F7')
+          .opacity(canPlus ? 1 : 0.4)
+          .onClick(() => {
+            if (canPlus) {
+              Haptic.soft();
+              onPlus();
+            }
+          })
+      }
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ top: 6, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  tankCompactModeChips(control: PropertyControlDescriptor) {
+    Column({ space: 8 }) {
+      Text('勿扰灯光模式')
+        .fontSize(14)
+        .fontColor(HwColor.textPrimary)
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
+        ForEach(this.modeChoices(control), (mode: TankMode, index?: number) => {
+          Row({ space: 6 }) {
+            Column()
+              .width(12)
+              .height(12)
+              .borderRadius(6)
+              .linearGradient({
+                angle: 135,
+                colors: this.swatchColorsForOption(mode, index ?? 0)
+              })
+              .border({ width: 0.5, color: this.isDarkMode ? '#40FFFFFF' : '#26000000' })
+            Text(mode.name)
+              .fontSize(12)
+              .fontWeight(this.getValue(control) === mode.id ? FontWeight.Medium : FontWeight.Normal)
+              .fontColor(this.getValue(control) === mode.id ? HwColor.primary : HwColor.textSecondary)
+          }
+          .padding({ left: 10, right: 11, top: 7, bottom: 7 })
+          .borderRadius(14)
+          .backgroundColor(this.getValue(control) === mode.id
+            ? HwColor.accentFill
+            : (this.isDarkMode ? '#1C2632' : '#F1F5F9'))
+          .border({
+            width: this.getValue(control) === mode.id ? 1 : 0,
+            color: this.getValue(control) === mode.id ? HwColor.primary : Color.Transparent
+          })
+          .margin({ right: 8, bottom: 8 })
+          .onClick(() => {
+            if (control.writable && this.getValue(control) !== mode.id) {
+              Haptic.soft();
+              this.setValue(control, mode.id);
+            }
+          })
+        }, (mode: TankMode) => `dnd_m_${mode.id}_${mode.name}`)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ top: 6, bottom: 2 })
+    .enabled(!this.writingProperties.includes(`${control.siid}.${control.piid}`))
+  }
+
+  @Builder
+  tankReadOnlyRow(label: string, valueText: string) {
+    Row({ space: 8 }) {
+      Text(label)
+        .fontSize(14)
+        .fontColor(HwColor.textPrimary)
+        .layoutWeight(1)
+      Text(valueText)
+        .fontSize(13)
+        .fontColor(HwColor.textSecondary)
+    }
+    .width('100%')
+    .padding({ top: 9, bottom: 9 })
+  }
+
+  private pumpWarningText(dnd: boolean): string {
+    if (!this.pumpPlans.length) return '';
+    const values: Record<string, Object> = { '7.1': false, '6.3': false };
+    for (const key of (dnd ? ['7.1', '7.2', '8.3'] : ['6.3', '6.11'])) {
+      const control = this.findExtendedByKey(key);
+      const value = control ? this.tankEditValue(control) : undefined;
+      if (value !== undefined) values[key] = value;
+    }
+    return pumpWarnings(this.pumpPlans, this.feedPlans, values).join('\n');
+  }
+
+  @Builder
+  pumpWarning(dnd: boolean) {
+    if (this.pumpWarningText(dnd)) {
+      Text(this.pumpWarningText(dnd)).fontSize(13).fontColor(HwColor.danger).width('100%')
+    }
+  }
+
+  @Builder
+  tankFeedingCard() {
+    Column({ space: 8 }) {
+      this.tankCardHeader($r('app.media.ic_ctrl_clock'), '喂食设置', '立即喂食请切换上方「动作」页签')
+
+      Row({ space: 8 }) {
+        Text(`状态：${this.findExtendedByKey('6.1') !== null ? this.groupValueText(this.findExtendedByKey('6.1') as PropertyControlDescriptor) : '--'}`)
+          .fontSize(12)
+          .fontColor(HwColor.textSecondary)
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .borderRadius(10)
+          .backgroundColor(this.isDarkMode ? '#1C2632' : '#F1F5F9')
+        Text(`今日已喂：${this.findExtendedByKey('6.2') !== null ? this.groupValueText(this.findExtendedByKey('6.2') as PropertyControlDescriptor) : '--'}`)
+          .fontSize(12)
+          .fontColor(HwColor.textSecondary)
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+          .borderRadius(10)
+          .backgroundColor(this.isDarkMode ? '#1C2632' : '#F1F5F9')
+        if (this.valueByKey('6.10') === 1) {
+          Text('水泵暂停中')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#D97706')
+            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+            .borderRadius(10)
+            .backgroundColor(this.isDarkMode ? '#28F59E0B' : '#1AF59E0B')
+        }
+      }
+      .width('100%')
+      .padding({ top: 2, bottom: 2 })
+
+      TankPlans({ did: this.did, onPlansChanged: (plans: TankPlan[]) => { this.feedPlans = plans; } })
+
+      if (this.findExtendedByKey('6.3') !== null) {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+        this.tankToggleRow(
+          this.findExtendedByKey('6.3') as PropertyControlDescriptor,
+          '喂食时暂停水泵',
+          '避免水流冲散鱼粮，喂食后自动恢复运行'
+        )
+        this.pumpWarning(false)
+        if (this.powerState(this.findExtendedByKey('6.3') as PropertyControlDescriptor) === true &&
+          this.findExtendedByKey('6.11') !== null) {
+          this.tankStepperRow(
+            '暂停时长',
+            `${typeof this.getValue(this.findExtendedByKey('6.11') as PropertyControlDescriptor) === 'number' ? String(this.getValue(this.findExtendedByKey('6.11') as PropertyControlDescriptor)) : '--'} 分钟`,
+            typeof this.getValue(this.findExtendedByKey('6.11') as PropertyControlDescriptor) === 'number' &&
+              Number(this.getValue(this.findExtendedByKey('6.11') as PropertyControlDescriptor)) > 1,
+            typeof this.getValue(this.findExtendedByKey('6.11') as PropertyControlDescriptor) === 'number' &&
+              Number(this.getValue(this.findExtendedByKey('6.11') as PropertyControlDescriptor)) < 30,
+            () => {
+              const c = this.findExtendedByKey('6.11') as PropertyControlDescriptor;
+              this.setValue(c, Math.max(1, Number(this.getValue(c)) - 1));
+            },
+            () => {
+              const c = this.findExtendedByKey('6.11') as PropertyControlDescriptor;
+              this.setValue(c, Math.min(30, Number(this.getValue(c)) + 1));
+            }
+          )
+        }
+      }
+
+    }
+    .width('100%')
+    .padding(16)
+    .borderRadius(20)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  tankTempAlertCard() {
+    Column({ space: 8 }) {
+      this.tankCardHeader(
+        $r('app.media.ic_metric_temp'),
+        '水温提醒',
+        `水温超出范围时提醒 · 当前水温 ${this.tankTempValueText()}${this.temperatureFahrenheit ? '°F' : '°C'}`
+      )
+
+      if (this.findExtendedByKey('9.3') !== null) {
+        this.tankToggleRow(
+          this.findExtendedByKey('9.3') as PropertyControlDescriptor,
+          '开启水温异常提醒',
+          ''
+        )
+      }
+
+      if ((this.findExtendedByKey('9.3') === null ||
+        this.powerState(this.findExtendedByKey('9.3') as PropertyControlDescriptor) === true) &&
+        this.findExtendedByKey('9.4') !== null &&
+        this.findExtendedByKey('9.5') !== null) {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+        Row() {
+          Text('提醒范围')
+            .fontSize(13)
+            .fontColor(HwColor.textSecondary)
+          Blank()
+          Text(`${this.tankTempText(this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor))} ~ ${this.tankTempText(this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor))}`)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(HwColor.primary)
+        }
+        .width('100%')
+        .padding({ top: 2 })
+
+        this.tankStepperRow(
+          '低于此温度提醒',
+          this.tankTempText(this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor)),
+          typeof this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor) === 'number' &&
+            Number(this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor)) > 0,
+          typeof this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor) === 'number' &&
+            typeof this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor) === 'number' &&
+            Number(this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor)) + 1 <
+              Number(this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor)),
+          () => {
+            const c = this.findExtendedByKey('9.4') as PropertyControlDescriptor;
+            this.editSetting(c, Math.max(0, Number(this.tankEditValue(c)) - 1));
+          },
+          () => {
+            const c = this.findExtendedByKey('9.4') as PropertyControlDescriptor;
+            const maxVal = Number(this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor));
+            this.editSetting(c, Math.min(maxVal - 1, Number(this.tankEditValue(c)) + 1));
+          }
+        )
+
+        this.tankStepperRow(
+          '高于此温度提醒',
+          this.tankTempText(this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor)),
+          typeof this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor) === 'number' &&
+            typeof this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor) === 'number' &&
+            Number(this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor)) - 1 >
+              Number(this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor)),
+          typeof this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor) === 'number' &&
+            Number(this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor)) < 40,
+          () => {
+            const c = this.findExtendedByKey('9.5') as PropertyControlDescriptor;
+            const minVal = Number(this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor));
+            this.editSetting(c, Math.max(minVal + 1, Number(this.tankEditValue(c)) - 1));
+          },
+          () => {
+            const c = this.findExtendedByKey('9.5') as PropertyControlDescriptor;
+            this.editSetting(c, Math.min(40, Number(this.tankEditValue(c)) + 1));
+          }
+        )
+
+        if (this.tankEditValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor) !==
+            this.getValue(this.findExtendedByKey('9.4') as PropertyControlDescriptor) ||
+          this.tankEditValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor) !==
+            this.getValue(this.findExtendedByKey('9.5') as PropertyControlDescriptor)) {
+          Row({ space: 10 }) {
+            Button('取消')
+              .height(40).layoutWeight(1).fontSize(14)
+              .fontColor(HwColor.textPrimary)
+              .backgroundColor(this.isDarkMode ? '#222F3D' : '#EDF2F7')
+              .onClick(() => {
+                this.cancelTankDraft('9.4');
+                this.cancelTankDraft('9.5');
+              })
+            Button('保存范围')
+              .height(40).layoutWeight(1).fontSize(14)
+              .fontColor(Color.White)
+              .backgroundColor(HwColor.primary)
+              .onClick(() => {
+                this.saveTankTempRange(
+                  this.findExtendedByKey('9.4') as PropertyControlDescriptor,
+                  this.findExtendedByKey('9.5') as PropertyControlDescriptor
+                );
+              })
+          }
+          .width('100%')
+          .padding({ top: 4 })
+        }
+      }
+    }
+    .enabled(!this.writingProperties.includes('9.4') && !this.writingProperties.includes('9.5'))
+    .width('100%')
+    .padding(16)
+    .borderRadius(20)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  tankDndCard() {
+    Column({ space: 8 }) {
+      Row({ space: 10 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.ic_scene_night'))
+            .width(18)
+            .height(18)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(30)
+        .height(30)
+        .borderRadius(15)
+        .backgroundColor(HwColor.accentFill)
+
+        Column({ space: 2 }) {
+          Row({ space: 6 }) {
+            Text('勿扰模式')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(HwColor.textPrimary)
+            if (this.valueByKey('8.10') !== undefined) {
+              Text(this.valueByKey('8.10') === true || this.valueByKey('8.10') === 1 ? '生效中' : '未生效')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.valueByKey('8.10') === true || this.valueByKey('8.10') === 1
+                  ? (this.isDarkMode ? '#34D399' : '#059669')
+                  : HwColor.textSecondary)
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .borderRadius(8)
+                .backgroundColor(this.valueByKey('8.10') === true || this.valueByKey('8.10') === 1
+                  ? (this.isDarkMode ? '#2610B981' : '#1810B981')
+                  : (this.isDarkMode ? '#1C2632' : '#F1F5F9'))
+            }
+          }
+          Text('在设定时段内自动切换为低打扰灯光与水泵')
+            .fontSize(12)
+            .fontColor(HwColor.textSecondary)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        if (this.findExtendedByKey('7.1') !== null) {
+          Toggle({
+            type: ToggleType.Switch,
+            isOn: this.powerState(this.findExtendedByKey('7.1') as PropertyControlDescriptor) === true
+          })
+            .selectedColor(HwColor.primary)
+            .width(44)
+            .height(26)
+            .enabled(!this.writingProperties.includes('7.1'))
+            .onChange((isOn: boolean) => {
+              const ctrl = this.findExtendedByKey('7.1') as PropertyControlDescriptor;
+              if (this.powerState(ctrl) !== isOn) {
+                this.setValue(ctrl, isOn);
+              }
+            })
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.findExtendedByKey('7.1') !== null &&
+        this.powerState(this.findExtendedByKey('7.1') as PropertyControlDescriptor) === true) {
+        this.pumpWarning(true)
+        if (this.findExtendedByKey('7.2') !== null) {
+          Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+          Text('勿扰时段')
+            .fontSize(14)
+            .fontColor(HwColor.textPrimary)
+            .padding({ top: 4 })
+          this.tankTime(this.findExtendedByKey('7.2') as PropertyControlDescriptor)
+          this.tankEditBar(this.findExtendedByKey('7.2') as PropertyControlDescriptor)
+        }
+
+        if (this.findExtendedByKey('8.3') !== null) {
+          Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+          this.tankWeekdays(this.findExtendedByKey('8.3') as PropertyControlDescriptor)
+          this.tankEditBar(this.findExtendedByKey('8.3') as PropertyControlDescriptor)
+        }
+
+        if (this.findExtendedByKey('8.4') !== null) {
+          Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+          this.tankToggleRow(
+            this.findExtendedByKey('8.4') as PropertyControlDescriptor,
+            '勿扰期间开启灯光',
+            this.powerState(this.findExtendedByKey('8.4') as PropertyControlDescriptor) === true
+              ? '按下方模式和亮度显示'
+              : '关闭后勿扰时段内自动熄灯'
+          )
+          if (this.powerState(this.findExtendedByKey('8.4') as PropertyControlDescriptor) === true) {
+            if (this.findExtendedByKey('8.5') !== null) {
+              this.tankCompactModeChips(this.findExtendedByKey('8.5') as PropertyControlDescriptor)
+            }
+            if (this.findExtendedByKey('8.6') !== null) {
+              PropertyControl({
+                control: this.findExtendedByKey('8.6') as PropertyControlDescriptor,
+                value: this.getValue(this.findExtendedByKey('8.6') as PropertyControlDescriptor),
+                busy: this.writingProperties.includes('8.6'),
+                nativeSurface: true,
+                onChanged: (value: Object) => {
+                  this.setValue(this.findExtendedByKey('8.6') as PropertyControlDescriptor, value);
+                }
+              })
+            }
+            if (Number(this.valueByKey('8.5')) === 1 && this.findExtendedByKey('8.7') !== null) {
+              this.tankSegmentRow(this.findExtendedByKey('8.7') as PropertyControlDescriptor, '流光速度')
+            }
+          }
+        }
+
+        if (this.findExtendedByKey('8.8') !== null) {
+          Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+          this.tankToggleRow(
+            this.findExtendedByKey('8.8') as PropertyControlDescriptor,
+            '勿扰期间开启水泵',
+            this.powerState(this.findExtendedByKey('8.8') as PropertyControlDescriptor) === true
+              ? '可调低挡位减少夜间噪音'
+              : '关闭后勿扰时段内水泵停止运行'
+          )
+          if (this.powerState(this.findExtendedByKey('8.8') as PropertyControlDescriptor) === true &&
+            this.findExtendedByKey('8.9') !== null) {
+            this.tankSegmentRow(this.findExtendedByKey('8.9') as PropertyControlDescriptor, '水泵挡位')
+          }
+        }
+      }
+    }
+    .width('100%')
+    .padding(16)
+    .borderRadius(20)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  tankBodySettingsCard() {
+    Column({ space: 4 }) {
+      this.tankCardHeader($r('app.media.ic_ctrl_slider'), '实用与机身设置', '点击开关直接生效')
+
+      if (this.findExtendedByKey('4.7') !== null) {
+        this.tankToggleRow(
+          this.findExtendedByKey('4.7') as PropertyControlDescriptor,
+          '开盖熄灯',
+          '打开鱼缸顶盖时自动熄灭灯光'
+        )
+      }
+      if (this.findExtendedByKey('14.1') !== null) {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+        this.tankToggleRow(
+          this.findExtendedByKey('14.1') as PropertyControlDescriptor,
+          '机身指示灯',
+          '显示鱼缸面板状态指示灯'
+        )
+        if (this.powerState(this.findExtendedByKey('14.1') as PropertyControlDescriptor) === true &&
+          this.findExtendedByKey('14.2') !== null) {
+          this.tankSegmentRow(this.findExtendedByKey('14.2') as PropertyControlDescriptor, '指示灯亮度')
+        }
+      }
+      if (this.findExtendedByKey('13.1') !== null) {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+        this.tankToggleRow(
+          this.findExtendedByKey('13.1') as PropertyControlDescriptor,
+          '提示音',
+          '操作或提醒时发出提示音'
+        )
+      }
+      if (this.findExtendedByKey('16.1') !== null) {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+        this.tankToggleRow(
+          this.findExtendedByKey('16.1') as PropertyControlDescriptor,
+          '童锁',
+          '锁定机身物理按键，防止误触'
+        )
+      }
+    }
+    .width('100%')
+    .padding(16)
+    .borderRadius(20)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  tankDiagnosticsCard() {
+    Column({ space: 8 }) {
+      Row({ space: 10 }) {
+        Column({ space: 2 }) {
+          Text('运行与调试信息')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(HwColor.textPrimary)
+          Text('一般无需手动调整')
+            .fontSize(12)
+            .fontColor(HwColor.textSecondary)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(14)
+          .fontColor([HwColor.textSecondary])
+          .rotate({ angle: this.showTankDiagnostics ? 180 : 0 })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        Haptic.soft();
+        this.showTankDiagnostics = !this.showTankDiagnostics;
+      })
+
+      if (this.showTankDiagnostics) {
+        Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+        if (this.findExtendedByKey('4.4') !== null) {
+          this.tankReadOnlyRow('今日水草灯时长', tankReading('4.4', this.valueByKey('4.4')))
+        }
+        if (this.findExtendedByKey('5.2') !== null) {
+          this.tankReadOnlyRow('温度探头', this.groupValueText(this.findExtendedByKey('5.2') as PropertyControlDescriptor))
+        }
+        if (this.findExtendedByKey('5.3') !== null) {
+          this.tankReadOnlyRow('水泵电流读数', tankReading('5.3', this.valueByKey('5.3')))
+        }
+        if (this.findExtendedByKey('5.4') !== null) {
+          this.tankReadOnlyRow('本周期运行时长', tankReading('5.4', this.valueByKey('5.4')))
+        }
+        if (this.findExtendedByKey('17.1') !== null) {
+          this.tankReadOnlyRow('配网时间', tankReading('17.1', this.valueByKey('17.1')))
+        }
+        if (this.findExtendedByKey('4.2') !== null || this.findExtendedByKey('4.5') !== null || this.findExtendedByKey('4.6') !== null) {
+          Divider().color(this.isDarkMode ? '#26303B' : '#EFF2F6')
+          Text('自定义灯效预览（仅编辑自定义模式时使用）')
+            .fontSize(12)
+            .fontColor(HwColor.textSecondary)
+            .padding({ top: 4 })
+          if (this.findExtendedByKey('4.2') !== null) {
+            this.tankToggleRow(
+              this.findExtendedByKey('4.2') as PropertyControlDescriptor,
+              '灯光编辑模式',
+              '开启后预览参数会实时作用于自定义灯效'
+            )
+          }
+          if (this.findExtendedByKey('4.5') !== null) {
+            this.tankColorEditor(this.findExtendedByKey('4.5') as PropertyControlDescriptor)
+            this.tankEditBar(this.findExtendedByKey('4.5') as PropertyControlDescriptor)
+          }
+          if (this.findExtendedByKey('4.6') !== null) {
+            PropertyControl({
+              control: this.findExtendedByKey('4.6') as PropertyControlDescriptor,
+              value: this.getValue(this.findExtendedByKey('4.6') as PropertyControlDescriptor),
+              busy: this.writingProperties.includes('4.6'),
+              nativeSurface: true,
+              onChanged: (value: Object) => {
+                this.setValue(this.findExtendedByKey('4.6') as PropertyControlDescriptor, value);
+              }
+            })
+          }
+        }
+      }
+    }
+    .width('100%')
+    .padding(16)
+    .borderRadius(20)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
+    .border({
+      width: cardGlassBorderWidth(this.glassCardEnabled),
+      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
+    })
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  tankExtendedSettings() {
+    Column({ space: 12 }) {
+      this.tankTempAlertCard()
+      this.tankDndCard()
+      this.tankBodySettingsCard()
+      this.tankDiagnosticsCard()
+    }
+    .width('100%')
   }
 
   @Builder
@@ -2155,6 +2958,7 @@ export struct DeviceDetailPage {
             .onClick(() => { this.saveTankEdit(control); })
         }
         .width('100%')
+        .enabled(!this.writingProperties.includes(control.siid + '.' + control.piid))
       }
       .width('100%').alignItems(HorizontalAlign.Start)
       .padding(12).borderRadius(14).backgroundColor(HwColor.accentFill).margin({ bottom: 10 })
@@ -2498,7 +3302,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
   }
 
   private tankRgb(control: PropertyControlDescriptor): number {
@@ -2872,6 +3676,9 @@ export struct DeviceDetailPage {
         },
         (control: PropertyControlDescriptor) => `tl_ext_${control.siid}_${control.piid}`
       )
+      if (this.device?.model === 'hfjh.fishbowl.m100') {
+        TankPlans({ did: this.did, kind: TankTimerKind.Light, modes: this.lightModes })
+      }
     }
     .width('100%')
     .padding(18)
@@ -2882,7 +3689,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
   }
 
   @Builder
@@ -2954,6 +3761,12 @@ export struct DeviceDetailPage {
               .width('100%')
             }
           }, (control: PropertyControlDescriptor) => `${control.siid}.${control.piid}`)
+          if (this.device?.model === 'hfjh.fishbowl.m100' &&
+            section.controls.some((c: PropertyControlDescriptor) => c.siid === 2 && c.piid === 2 && c.writable) &&
+            section.controls.some((c: PropertyControlDescriptor) => c.siid === 2 && c.piid === 3 && c.writable)) {
+            TankPlans({ did: this.did, kind: TankTimerKind.Pump,
+              onPlansChanged: (plans: TankPlan[]) => { this.pumpPlans = plans; } })
+          }
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 4, bottom: 4 })
@@ -2964,7 +3777,7 @@ export struct DeviceDetailPage {
           width: cardGlassBorderWidth(this.glassCardEnabled),
           color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
         })
-        .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+        .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)
@@ -3035,7 +3848,7 @@ export struct DeviceDetailPage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
       .margin({ bottom: 10 })
     }
@@ -3173,7 +3986,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(
+    .attributeModifier(cardMaterialModifier(
       this.glassCardEnabled,
       this.immersiveLightEnabled,
       this.isDarkMode,
@@ -3238,7 +4051,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -3268,7 +4081,7 @@ export struct DeviceDetailPage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
     .clip(true)
     .onClick(() => {
       Haptic.soft();
@@ -3785,6 +4598,9 @@ export struct DeviceDetailPage {
               }
 
               if (this.activeTab === 'status' && this.device?.model === 'hfjh.fishbowl.m100') {
+                if (this.device?.model === 'hfjh.fishbowl.m100') {
+                  this.tankFeedingCard()
+                }
                 this.tankSupplies()
               }
 
@@ -3794,10 +4610,8 @@ export struct DeviceDetailPage {
               }
               if (this.activeTab === 'status' && this.showExtended && this.extendedControls.length > 0) {
                 if (this.device?.model === 'hfjh.fishbowl.m100') {
-                  Text('调整后请在对应设置下方保存。未保存的修改不会发送到鱼缸。')
-                    .width('100%').fontSize(13).lineHeight(19).fontColor(HwColor.textSecondary)
-                }
-                if (this.detailKind.length > 0) {
+                  this.tankExtendedSettings()
+                } else if (this.detailKind.length > 0) {
                   ForEach(this.extendedDeviceSections, (section: DeviceControlSection) => {
                     this.deviceSection(section)
                   }, (section: DeviceControlSection) => `ext_${section.id}`)

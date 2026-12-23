@@ -35,7 +35,13 @@ import { xiaomiDataService } from '../services/XiaomiDataService';
 import { LocalSceneStore } from '../storage/LocalSceneStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { deviceIconService } from '../services/DeviceIconService';
-import { WidgetSyncService } from '../services/WidgetSyncService';
+import { WIDGET_PINNED_DIDS_KEY, WidgetSyncService } from '../services/WidgetSyncService';
+import {
+  widgetWaterTemperature,
+  StoredSensorProp,
+  StoredSensorReading,
+  parseFiniteSensorNumber
+} from '../utils/WidgetSensorUtils';
 import { Logger } from '../utils/Logger';
 import { DataSourceState } from '../models/CacheState';
 import { userMessage, XiaomiAuthError } from '../models/XiaomiErrors';
@@ -88,14 +94,16 @@ import { MessageReadStore } from '../storage/MessageReadStore';
 import { Haptic } from '../utils/Haptic';
 import {
   buildCardPointLightEffect,
-  buildCardSystemMaterial,
   buildPillSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   deviceCardBackground,
   headerBarBackground,
   headerBarBlurStyle,
+  pillMaterialModifier,
+  safeMaterialModifier,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -149,10 +157,12 @@ struct HomePage {
   private infoScroller: Scroller = new Scroller();
   private smartScroller: Scroller = new Scroller();
   private alertScroller: Scroller = new Scroller();
+  private familyDevices: XiaomiDevice[] = [];
   private allVisibleDevices: XiaomiDevice[] = [];
   private infoFetching: boolean = false;
   @StorageLink('selectedHomeId') selectedHomeId: string = '';
   @StorageLink('selectedHomeName') selectedHomeName: string = '';
+  @StorageProp('deviceVisibilityVersion') @Watch('onVisibilityChanged') deviceVisibilityVersion: number = 0;
   @StorageLink('homeSelectionVersion') @Watch('onHomeSelectionChanged') homeSelectionVersion: number = 0;
   @State homes: XiaomiHome[] = [];
   @State devices: XiaomiDevice[] = [];
@@ -406,45 +416,10 @@ struct HomePage {
       } else {
         visibleDevices = allDevices.filter((device: XiaomiDevice) => device.homeId === this.selectedHomeId);
       }
-      visibleDevices = DeviceRemovalStore.filter(visibleDevices);
-      this.allVisibleDevices = visibleDevices;
-      this.rebuildRoomChips();
-      let displayDevices: XiaomiDevice[] = [];
-      if (this.hideOfflineDevices) {
-        displayDevices = visibleDevices.filter((device: XiaomiDevice) => device.online);
-      } else {
-        displayDevices = visibleDevices;
-      }
-      this.devices = this.sortVisibleDevices(displayDevices);
-      if (this.selectedRoomKey !== ROOM_ALL_KEY && this.findChip(this.selectedRoomKey) === null) {
-        this.selectedRoomKey = ROOM_ALL_KEY;
-      }
-      this.updateFilteredDevices();
-      this.loadQuickSwitchStates();
-      this.loadDeviceIcons(displayDevices);
+      this.familyDevices = visibleDevices;
+      this.rebuildVisibleDevices();
       if (this.scenes.length === 0 && !this.scenesLoading) {
         this.loadScenes(false);
-      }
-      FeedbackLogService.recordOperation('PAGE',
-        `首页设备列表: 共 ${displayDevices.length} 台，${this.deviceListSummary(displayDevices)}`);
-      const excludeOptions: InfoExcludeOption[] = [];
-      for (let i = 0; i < displayDevices.length; i++) {
-        excludeOptions.push({
-          did: displayDevices[i].did,
-          name: displayDevices[i].name,
-          roomName: displayDevices[i].roomName
-        });
-      }
-      AppStorage.setOrCreate('infoDeviceOptions', excludeOptions);
-
-      if (this.selectedHomeId.length === 0) {
-        this.statusMessage = '请先选择家庭';
-      } else if (this.dataState === DataSourceState.STALE) {
-        this.statusMessage = '网络不可用，当前显示过期缓存';
-      } else if (this.dataState === DataSourceState.CACHED) {
-        this.statusMessage = '网络不可用，当前显示最近缓存';
-      } else if (this.devices.length === 0) {
-        this.statusMessage = this.selectedHomeId === ALL_HOMES_ID ? '没有设备' : '当前家庭没有设备';
       }
     } catch (err) {
       if (seq !== this.loadDataSeq) {
@@ -994,7 +969,7 @@ struct HomePage {
     const did = device.did;
     const power = this.quickPowerProps.get(did);
     const current = this.quickPowerStates[did];
-    if (!device.online || !power?.used || this.quickPending.includes(did)) {
+    if (DeviceRemovalStore.isRemoved(did) || !device.online || !power?.used || this.quickPending.includes(did)) {
       return;
     }
     this.quickPending = this.quickPending.concat([did]);
@@ -1009,7 +984,7 @@ struct HomePage {
         return;
       }
       const controller = await xiaomiDataService.getDeviceController(device);
-      await controller.setProperty(did, power.siid, power.piid, !current);
+      if (!DeviceRemovalStore.isRemoved(did)) await controller.setProperty(did, power.siid, power.piid, !current);
     } catch (err) {
       this.getUIContext().getPromptAction().showToast({ message: '开关操作未确认，请核对设备状态' });
       await this.refreshQuickSwitchState(device, power);
@@ -1070,6 +1045,10 @@ struct HomePage {
             continue;
           }
           const controller = await xiaomiDataService.getDeviceController(light);
+          if (DeviceRemovalStore.isRemoved(light.did)) {
+            failed++;
+            continue;
+          }
           await controller.setProperty(light.did, power.siid, power.piid, false);
         } catch (err) {
           failed++;
@@ -1157,7 +1136,7 @@ struct HomePage {
     try {
       // use all devices of current home (incl. offline) for alerts, ignore hide-offline setting
       let familyDevices = this.allVisibleDevices;
-      if (familyDevices.length === 0) {
+      if (familyDevices.length === 0 && !this.familyDevices.length) {
         await this.loadData(false);
         familyDevices = this.allVisibleDevices;
       }
@@ -1350,6 +1329,7 @@ struct HomePage {
       return;
     }
     AppStorage.setOrCreate('pendingDeviceDetailDid', '');
+    if (DeviceRemovalStore.isRemoved(did)) return;
     this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(did));
   }
 
@@ -1457,6 +1437,44 @@ struct HomePage {
     return valueMap;
   }
 
+  private rebuildVisibleDevices(): void {
+    this.allVisibleDevices = DeviceRemovalStore.filter(this.familyDevices);
+    this.rebuildRoomChips();
+    if (this.selectedRoomKey !== ROOM_ALL_KEY && this.findChip(this.selectedRoomKey) === null) {
+      this.selectedRoomKey = ROOM_ALL_KEY;
+    }
+    this.applyDeviceVisibility();
+    this.loadQuickSwitchStates();
+    this.loadDeviceIcons(this.devices);
+    this.statusMessage = '';
+    FeedbackLogService.recordOperation('PAGE',
+      `首页设备列表: 共 ${this.devices.length} 台，${this.deviceListSummary(this.devices)}`);
+    const excludeOptions: InfoExcludeOption[] = [];
+    for (let i = 0; i < this.devices.length; i++) {
+      excludeOptions.push({
+        did: this.devices[i].did,
+        name: this.devices[i].name,
+        roomName: this.devices[i].roomName
+      });
+    }
+    AppStorage.setOrCreate('infoDeviceOptions', excludeOptions);
+
+    if (this.selectedHomeId.length === 0) {
+      this.statusMessage = '请先选择家庭';
+    } else if (this.dataState === DataSourceState.STALE) {
+      this.statusMessage = '网络不可用，当前显示过期缓存';
+    } else if (this.dataState === DataSourceState.CACHED) {
+      this.statusMessage = '网络不可用，当前显示最近缓存';
+    } else if (this.devices.length === 0) {
+      this.statusMessage = this.selectedHomeId === ALL_HOMES_ID ? '没有设备' : '当前家庭没有设备';
+    }
+  }
+
+  onVisibilityChanged(): void {
+    this.rebuildVisibleDevices();
+    if (!this.isWearable && this.activeTab === 0) this.loadInfoData(true);
+  }
+
   async onHomeSelectionChanged(): Promise<void> {
     if (this.selectedHomeId.length === 0) {
       return;
@@ -1533,12 +1551,16 @@ struct HomePage {
     try {
       // use all devices of current home (incl. offline) for alerts, ignore hide-offline setting
       let familyDevices = this.allVisibleDevices;
-      if (familyDevices.length === 0) {
+      if (familyDevices.length === 0 && !this.familyDevices.length) {
         await this.loadData(false);
         familyDevices = this.allVisibleDevices;
       }
       const temperatureTargets: InfoPropertyTarget[] = [];
       const humidityTargets: InfoPropertyTarget[] = [];
+      const widgetExtraTempTargets: InfoPropertyTarget[] = [];
+      const widgetExtraHumTargets: InfoPropertyTarget[] = [];
+      const widgetSensorProps: Record<string, StoredSensorProp> = {};
+      const pinnedWidgetDids = AppSettingsStore.getStringArray(WIDGET_PINNED_DIDS_KEY, []);
       const pm25Targets: InfoPropertyTarget[] = [];
       const switchTargets: InfoPropertyTarget[] = [];
       for (let i = 0; i < familyDevices.length; i++) {
@@ -1550,8 +1572,11 @@ struct HomePage {
           continue;
         }
         // 温湿度指标仅来自温度计/温湿度计/空气净化器等环境设备，
-        // 避免饮水机、灭蚊灯、插座等带温度属性的设备污染数据
-        const environmentOnly = this.isEnvironmentSensorDevice(device);
+        // 避免饮水机、灭蚊灯、插座等带温度属性的设备污染数据；
+        // 水温只供桌面卡片使用，即使设备被改名为“温度计”也不计入室温。
+        const waterTemp = widgetWaterTemperature(device.model);
+        const environmentOnly = waterTemp === null && this.isEnvironmentSensorDevice(device);
+        const isPinnedWidget = pinnedWidgetDids.indexOf(device.did) >= 0;
         let spec: MIoTSpecInstance;
         try {
           spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, this.getUIContext().getHostContext() as common.UIAbilityContext);
@@ -1560,10 +1585,12 @@ struct HomePage {
             device.did, err instanceof Error ? err.message : String(err));
           continue;
         }
-        const temperatureProp = environmentOnly ? this.findInfoProperty(spec, ['temperature'],
+        const switchProp = findPrimaryPower(spec);
+        const probeWidgetSensor = environmentOnly || (isPinnedWidget && switchProp === null);
+        const temperatureProp = waterTemp ?? (probeWidgetSensor ? this.findInfoProperty(spec, ['temperature'],
           ['target', 'set', 'color-temperature', 'colour-temperature', 'color temperature',
             'colour temperature', 'color.temperature', 'colour.temperature'],
-          ['kelvin', 'k']) : null;
+          ['kelvin', 'k']) : null);
         if (temperatureProp !== null) {
           const temperatureTarget: InfoPropertyTarget = {
             did: device.did,
@@ -1573,9 +1600,13 @@ struct HomePage {
             piid: temperatureProp.piid,
             unit: temperatureProp.unit
           };
-          temperatureTargets.push(temperatureTarget);
+          if (environmentOnly) {
+            temperatureTargets.push(temperatureTarget);
+          } else {
+            widgetExtraTempTargets.push(temperatureTarget);
+          }
         }
-        const humidityProp = environmentOnly ? this.findInfoProperty(spec, ['humidity'], ['target', 'set'], []) : null;
+        const humidityProp = probeWidgetSensor ? this.findInfoProperty(spec, ['humidity'], ['target', 'set'], []) : null;
         if (humidityProp !== null) {
           const humidityTarget: InfoPropertyTarget = {
             did: device.did,
@@ -1585,7 +1616,21 @@ struct HomePage {
             piid: humidityProp.piid,
             unit: humidityProp.unit
           };
-          humidityTargets.push(humidityTarget);
+          if (environmentOnly) {
+            humidityTargets.push(humidityTarget);
+          } else {
+            widgetExtraHumTargets.push(humidityTarget);
+          }
+        }
+        if (temperatureProp !== null || humidityProp !== null) {
+          widgetSensorProps[device.did] = {
+            tempSiid: temperatureProp !== null ? temperatureProp.siid : undefined,
+            tempPiid: temperatureProp !== null ? temperatureProp.piid : undefined,
+            tempUnit: temperatureProp !== null ? temperatureProp.unit : undefined,
+            humSiid: humidityProp !== null ? humidityProp.siid : undefined,
+            humPiid: humidityProp !== null ? humidityProp.piid : undefined,
+            humUnit: humidityProp !== null ? humidityProp.unit : undefined
+          };
         }
         const pm25Prop = this.findInfoProperty(spec, ['pm2.5'], [], []);
         if (pm25Prop !== null) {
@@ -1599,7 +1644,6 @@ struct HomePage {
           };
           pm25Targets.push(pm25Target);
         }
-        const switchProp = findPrimaryPower(spec);
         if (switchProp !== null && switchProp.readable) {
           const switchTarget: InfoPropertyTarget = {
             did: device.did,
@@ -1637,8 +1681,42 @@ struct HomePage {
         }
       }
       const controller = await xiaomiDataService.getDeviceController(infoFirstDevice);
-      const temperatureResult = await this.fetchInfoMetric(controller, temperatureTargets);
-      const humidityResult = await this.fetchInfoMetric(controller, humidityTargets);
+      const rawTempValues: Record<string, number> = {};
+      const rawHumValues: Record<string, number> = {};
+      const temperatureResult = await this.fetchInfoMetric(controller, temperatureTargets, rawTempValues);
+      const humidityResult = await this.fetchInfoMetric(controller, humidityTargets, rawHumValues);
+      if (widgetExtraTempTargets.length > 0) {
+        await this.fetchInfoMetric(controller, widgetExtraTempTargets, rawTempValues);
+      }
+      if (widgetExtraHumTargets.length > 0) {
+        await this.fetchInfoMetric(controller, widgetExtraHumTargets, rawHumValues);
+      }
+      const widgetSensorReadings: Record<string, StoredSensorReading> = {};
+      const sensorDids = Object.keys(widgetSensorProps);
+      const nowMs = Date.now();
+      for (let i = 0; i < sensorDids.length; i++) {
+        const did = sensorDids[i];
+        const prop = widgetSensorProps[did];
+        const tempVal = rawTempValues[did];
+        const humVal = rawHumValues[did];
+        if (tempVal !== undefined || humVal !== undefined) {
+          widgetSensorReadings[did] = {
+            tempValue: tempVal,
+            tempUnit: prop.tempUnit,
+            humValue: humVal,
+            humUnit: prop.humUnit,
+            tempUpdatedAt: tempVal !== undefined ? nowMs : undefined,
+            humUpdatedAt: humVal !== undefined ? nowMs : undefined
+          };
+        }
+      }
+      if (sensorDids.length > 0) {
+        WidgetSyncService.saveSensorSnapshot(
+          this.getUIContext().getHostContext() as common.UIAbilityContext,
+          widgetSensorProps,
+          widgetSensorReadings
+        );
+      }
       const pm25Result = await this.fetchInfoMetric(controller, pm25Targets);
       this.temperatureRangeText = this.formatInfoAverage(temperatureResult.range,
         this.infoUnitText(this.firstTargetUnit(temperatureTargets)));
@@ -1795,7 +1873,8 @@ struct HomePage {
 
   private async fetchInfoMetric(
     controller: DeviceController,
-    targets: InfoPropertyTarget[]
+    targets: InfoPropertyTarget[],
+    outRawValues?: Record<string, number>
   ): Promise<InfoMetricResult> {
     if (targets.length === 0) {
       return {
@@ -1845,9 +1924,12 @@ struct HomePage {
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
       const key = `${target.did}.${target.siid}.${target.piid}`;
-      const value = Number(valueMap.get(key));
-      if (Number.isNaN(value)) {
+      const value = parseFiniteSensorNumber(valueMap.get(key));
+      if (value === undefined) {
         continue;
+      }
+      if (outRawValues !== undefined) {
+        outRawValues[target.did] = value;
       }
       const displayValue = this.displayTemperature(value, target.unit);
       const entry: InfoDeviceEntry = {
@@ -3386,7 +3468,7 @@ struct HomePage {
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
             .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-            .systemMaterial(buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
+            .attributeModifier(pillMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .alignItems(VerticalAlign.Center)
             .stateStyles({
               pressed: { .opacity(0.75) },
@@ -3422,7 +3504,7 @@ struct HomePage {
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
             .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-            .systemMaterial(buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
+            .attributeModifier(pillMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .alignItems(VerticalAlign.Center)
             .stateStyles({
               pressed: { .opacity(0.75) },
@@ -3827,7 +3909,7 @@ struct HomePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
 
       Column() {
@@ -3854,7 +3936,7 @@ struct HomePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
 
       Column() {
@@ -3881,7 +3963,7 @@ struct HomePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
       .clip(true)
 
       Text('退出登录')
@@ -3898,7 +3980,7 @@ struct HomePage {
           width: cardGlassBorderWidth(this.glassCardEnabled),
           color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
         })
-        .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
+        .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
         .onClick(() => { this.showLogoutDialog(); })
 
       Blank()
@@ -3945,7 +4027,7 @@ struct HomePage {
       width: cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
   }
 
@@ -4645,9 +4727,9 @@ struct HomePage {
       width: this.sceneCategory === key ? 0 : cardGlassBorderWidth(this.glassCardEnabled),
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
-    .systemMaterial(this.sceneCategory === key
+    .attributeModifier(safeMaterialModifier(this.sceneCategory === key
       ? undefined
-      : buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
+      : buildPillSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode)))
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.sceneCategory = key;
@@ -4690,7 +4772,7 @@ struct HomePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
       .clip(true)
       .stateStyles({ pressed: this.overviewCardPressedStyle })
       .onClick(() => {
@@ -4736,7 +4818,7 @@ struct HomePage {
         width: cardGlassBorderWidth(this.glassCardEnabled),
         color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
       })
-      .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
+      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
       .clip(true)
       .stateStyles({ pressed: this.overviewCardPressedStyle })
       .onClick(() => {
@@ -4873,7 +4955,7 @@ struct HomePage {
           width: cardGlassBorderWidth(this.glassCardEnabled),
           color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
         })
-        .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+        .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
         .borderRadius(HwRadius.card)
       }
       if ((this.alertsLoading || this.cloudMessageLoading) && this.alerts.length === 0 && this.cloudMessages.length === 0) {

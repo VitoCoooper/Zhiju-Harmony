@@ -24,10 +24,10 @@ import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText } from '../utils/DesignTokens';
 import {
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
   surfaceCardBackground
@@ -158,7 +158,7 @@ export struct AboutDevicePage {
               width: cardGlassBorderWidth(this.glassCardEnabled),
               color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
             })
-            .systemMaterial(buildCardSystemMaterial(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
             .clip(true)
             .margin({ left: HwSpace.lg, right: HwSpace.lg })
 

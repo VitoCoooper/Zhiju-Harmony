@@ -34,6 +34,7 @@ import { JsonCache } from '../storage/JsonCache';
 import { XiaomiHomeRepository } from '../repositories/XiaomiHomeRepository';
 import { XiaomiSpecRepository } from '../repositories/XiaomiSpecRepository';
 import { MijiaApiClient, MijiaAuthData, MijiaConsumableItem, MijiaMessageItem } from '../cloud/MijiaApiClient';
+import { TankTimerKind, TankPlanList, TankPlan, listTankPlans, changeTankPlan } from '../cloud/TankTimer';
 import { SecureMijiaAuthStorage } from '../storage/SecureMijiaAuthStorage';
 import { MijiaDeviceTransport } from '../controllers/MijiaDeviceTransport';
 import { MijiaSpecClient } from '../miot/MijiaSpecClient';
@@ -98,6 +99,16 @@ export class XiaomiDataService {
   async getDevices(homeIds?: string[]): Promise<Record<string, XiaomiDevice>> {
     await this.ensureReady();
     return this.mijiaClient!.getDevices(homeIds);
+  }
+
+  async getTankPlans(did: string, kind: TankTimerKind): Promise<TankPlanList> {
+    await this.ensureReady();
+    return listTankPlans(this.mijiaClient!, did, kind);
+  }
+
+  async updateTankPlan(did: string, previous: TankPlan | null, next: TankPlan | null, acknowledged: string): Promise<TankPlanList> {
+    await this.ensureReady();
+    return changeTankPlan(this.mijiaClient!, did, previous, next, acknowledged);
   }
 
   async getScenes(homeId: string): Promise<XiaomiScene[]> {

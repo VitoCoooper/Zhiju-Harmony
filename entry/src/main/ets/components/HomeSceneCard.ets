@@ -10,10 +10,10 @@ import { HwColor, HwSpace, MijiaOverviewCardPressed, MijiaOverviewCardText, Miji
 import { IconCircleButton } from './IconCircleButton';
 import {
   buildCardPointLightEffect,
-  buildCardSystemMaterial,
   cardBlurStyle,
   cardGlassBorderColor,
   cardGlassBorderWidth,
+  cardMaterialModifier,
   surfaceCardBackground
 } from '../utils/SystemMaterial';
 
@@ -101,7 +101,7 @@ export struct HomeLocalSceneCard {
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
     .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-    .systemMaterial(buildCardSystemMaterial(
+    .attributeModifier(cardMaterialModifier(
       this.glassCardEnabled,
       this.immersiveLightEnabled,
       this.isDarkMode,
@@ -210,7 +210,7 @@ export struct HomeCloudSceneCard {
       color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
     })
     .visualEffect(buildCardPointLightEffect(this.immersiveLightEnabled, this.isDarkMode))
-    .systemMaterial(buildCardSystemMaterial(
+    .attributeModifier(cardMaterialModifier(
       this.glassCardEnabled,
       this.immersiveLightEnabled,
       this.isDarkMode,
