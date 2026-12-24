@@ -21,6 +21,7 @@
 
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { parseMIoTSpecInstance, parseMijiaSpecPageJson } from '../main/ets/models/MIotSpecModels';
+import { snapshotDevices } from '../main/ets/repositories/XiaomiHomeRepository';
 import { MijiaApiClient, MijiaAuthData } from '../main/ets/cloud/MijiaApiClient';
 import { pumpWarnings, TankPlanWarning, TankTimerKind, TankPlan, timerRequest, planTime, readTankPlans, tankPlanConflict, changeTankPlan } from '../main/ets/cloud/TankTimer';
 import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankTempSaveOrder, tankWarningBits, tankReading, validTankPeriod } from '../main/ets/utils/TankDisplay';
@@ -49,6 +50,7 @@ import { isRetryableReadUri } from '../main/ets/cloud/MijiaApiClient';
 import { hasCjkText, resolveAppFontFamily } from '../main/ets/utils/CustomFonts';
 import { resolveHoldingHandState, resolveOperatingHandState } from '../main/ets/services/HoldingHandService';
 import {
+  widgetReadout, widgetDeviceOrder, widgetDevices, visiblePins, widgetSensorTargets,
   widgetWaterTemperature,
   mergeSensorReading,
   formatWidgetSensorSummary,
@@ -103,6 +105,14 @@ interface RawProperty {
 
 interface TestPayload {
   value: boolean;
+}
+
+class PanelFixture extends MijiaApiClient {
+  async request(uri: string, data: Object): Promise<Record<string, Object>> {
+    expect((data as Record<string, Object>)['get_split_device']).assertEqual(true);
+    return JSON.parse('{"device_info":[{"did":"panel.s1"},{"did":"panel.s2"},{"did":"panel.s3"},{"did":"panel","model":"xiaomi.panel.test"},' +
+      '{"did":"wall","spec_type":"urn:miot-spec-v2:device:switch:01:test:1"},{"did":"wall.s1"},{"did":"wall.s2"}]}') as Record<string, Object>;
+  }
 }
 
 class FeedFixture extends MijiaApiClient {
@@ -163,6 +173,19 @@ class WorkingTransport implements SelectableDeviceTransport {
   async callAction(did: string, siid: number, aiid: number, inList: Object[]): Promise<Record<string, Object> | undefined> {
     this.actionCalls++;
     return undefined;
+  }
+}
+
+class DelayedSwitchTransport extends WorkingTransport {
+  reads: number = 0;
+  writes: number = 0;
+  async getProperty(did: string, siid: number, piid: number): Promise<Object | undefined> {
+    this.reads++;
+    return this.reads === 1 ? 0 : 1;
+  }
+  async setProperty(did: string, siid: number, piid: number, value: Object): Promise<Object | undefined> {
+    this.writes++;
+    return super.setProperty(did, siid, piid, value);
   }
 }
 
@@ -565,6 +588,21 @@ export default function localUnitTest() {
       expect(translateMiotUnit('kelvin')).assertEqual('K');
     });
 
+    it('switchWaitsForReportWithoutRepeatingCommand', 0, async () => {
+      const bus = new DeviceEventBus();
+      const reports: DevicePropertyResult[] = [];
+      bus.subscribe('property_changed', (event: DeviceEvent) => { reports.push(event.payload as DevicePropertyResult); });
+      const transport = new DelayedSwitchTransport();
+      const controller = new DeviceController(transport, bus);
+      expect(await controller.setReadableSwitch('switch', 2, 1, true)).assertTrue();
+      expect(transport.writes).assertEqual(1);
+      expect(transport.reads).assertEqual(2);
+      expect(reports.length).assertEqual(1);
+      expect(reports[0].value).assertEqual(true);
+      expect(await controller.setReadableSwitch('switch', 2, 1, false)).assertTrue();
+      expect(reports[1].value).assertEqual(true);
+    });
+
     it('commandRequiresConfirmation', 0, async () => {
       const accepted: Record<string, Object> = { 'code': 1 };
       checkDeviceReply(accepted);
@@ -798,6 +836,89 @@ export default function localUnitTest() {
       expect(resolveWidgetDeviceSub(true, '客厅', false, reading)).assertEqual('已关闭 · 22°C');
       expect(resolveWidgetDeviceSub(false, '客厅', true, reading)).assertEqual('离线 · 客厅');
       expect(formatWidgetSensorSummary({ tempValue: 22, tempUnit: water?.unit, tempUpdatedAt: Date.now() }, true)).assertEqual('71.6°F');
+    });
+
+    it('homeShowsOnlyOriginalPanelAndDoubleSwitch', 0, async () => {
+      const client = new PanelFixture({
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      });
+      const devices = await client.getDevicesForHomes([parseXiaomiHome(JSON.parse('{"id":"1","uid":"2"}'), 'homelist', 'group_1')]);
+      expect(Object.keys(snapshotDevices(devices)).sort().join(',')).assertEqual('panel,wall');
+      devices['panel.s1'].homeId = 'other';
+      devices['wall'].homeId = 'other';
+      devices['solo.s1'] = parseXiaomiDevice(JSON.parse('{"did":"solo.s1"}'));
+      expect(Object.keys(snapshotDevices(devices)).sort().join(',')).assertEqual('panel,panel.s1,solo.s1,wall,wall.s1,wall.s2');
+    });
+
+    it('widgetScopesDevicesAndKeepsIndependentOutlets', 0, () => {
+      const strip = parseXiaomiDevice(JSON.parse('{"did":"p","model":"cuco.plug.cp5","home_id":"a"}'));
+      const socket = parseXiaomiDevice(JSON.parse('{"did":"p.s1","home_id":"a"}'));
+      const sensor = parseXiaomiDevice(JSON.parse('{"did":"t","home_id":"b"}'));
+      const available = Object.values(snapshotDevices({ 'p': strip, 'p.s1': socket, 't': sensor }));
+      expect(available.length).assertEqual(3);
+      const list = widgetDevices(available, 'a', ['p']);
+      expect(visiblePins(['old.s1', 't', 'p', 'p.s1'], list).join(',')).assertEqual('p.s1');
+      expect(visiblePins(['p.s1', 'p'], widgetDevices(available, 'b', [])).length).assertEqual(0);
+    });
+
+    it('widgetDiscoversUncachedTemperatureAndHumidity', 0, () => {
+      const spec = parseMIoTSpecInstance(JSON.parse('{"type":"sensor","services":[{"iid":3,"type":"environment","properties":[' +
+        '{"iid":1,"type":"target-temperature","format":"float","access":["read"]},' +
+        '{"iid":2,"type":"temperature","format":"float","access":["read"],"unit":"celsius"},' +
+        '{"iid":3,"type":"relative-humidity","format":"uint8","access":["read"]}]}]}'));
+      const targets = widgetSensorTargets('test.sensor', spec, true);
+      expect(targets.temperature?.piid).assertEqual(2);
+      expect(targets.humidity?.piid).assertEqual(3);
+    });
+
+    it('compactWidgetHasIndependentDeviceAndFallback', 0, () => {
+      const large = ['speaker', 'sensor'];
+      expect(widgetDeviceOrder(large, 'sensor', true).join(',')).assertEqual('sensor,speaker');
+      expect(widgetDeviceOrder(large, 'sensor', false).join(',')).assertEqual('speaker,sensor');
+      expect(widgetDeviceOrder(large, '', true)[0]).assertEqual('speaker');
+      expect(widgetDeviceOrder([], 'sensor', true)[0]).assertEqual('sensor');
+    });
+
+    it('readOnlyModesUseShortChineseCommentsWhenLabelsAreMissing', 0, () => {
+      const raw: Record<string, Object> = JSON.parse('{"type":"vacuum","services":[{"iid":2,"type":"vacuum","properties":[' +
+        '{"iid":1,"type":"status","format":"uint8","access":["read"],"value-list":[' +
+        '{"value":2,"description":"Idle","comment":"休眠"},{"value":3,"description":"Idle","comment":"等待指令"}]}]}]}');
+      const spec = parseMIoTSpecInstance(raw);
+      const status = buildServiceControls(spec.services[0])[0];
+      expect(status.options.join(',')).assertEqual('休眠,等待指令');
+      expect(status.optionValues.join(',')).assertEqual('2,3');
+      const labels: Record<string, Object> = { 'service:002:property:001:valuelist:001': '待命' };
+      expect(parseMIoTSpecInstance(raw, labels).services[0].properties[0].valueList[1].description).assertEqual('待命');
+    });
+
+    it('commonSensorReadingsAreVisibleAndRemainReadOnly', 0, () => {
+      for (const key of ['door-state', 'presence-state', 'illumination', 'co2-density', 'pm10-density', 'power-consumption']) {
+        const spec = parseMIoTSpecInstance(JSON.parse('{"type":"sensor","services":[{"iid":2,"type":"environment","properties":[' +
+          '{"iid":1,"type":"' + key + '","format":"uint16","access":["read","notify"]}]}]}'));
+        const control = buildServiceControls(spec.services[0])[0];
+        expect(control.isCommon).assertTrue();
+        expect(control.writable).assertFalse();
+        expect(control.type).assertEqual(CapabilityControlType.READOUT);
+      }
+    });
+
+    it('widgetPrioritizesMeasuredEnvironmentValues', 0, () => {
+      const spec = parseMIoTSpecInstance(JSON.parse('{"type":"air-purifier","services":[{"iid":2,"type":"environment","properties":[' +
+        '{"iid":1,"type":"target-temperature","description":"温度","format":"float","access":["read"]},' +
+        '{"iid":2,"type":"temperature","unit":"kelvin","format":"float","access":["read"]},' +
+        '{"iid":3,"type":"humidity","format":"uint8","access":["read","write"]},' +
+        '{"iid":4,"type":"indoor_temperature","format":"float","access":["read"]},' +
+        '{"iid":5,"type":"custom","description":"相对湿度","format":"uint8","access":["read"]}]}]}'));
+      const targets = widgetSensorTargets('test.purifier', spec, false);
+      expect(targets.temperature?.piid).assertEqual(4);
+      expect(targets.humidity?.piid).assertEqual(5);
+      const now = new Date(2026, 11, 24, 8, 30).getTime();
+      const reading = widgetReadout({ tempValue: 0, tempUpdatedAt: now, humValue: 48, humUpdatedAt: now - 60000 }, true, now);
+      expect(reading.temperature).assertEqual('32°F');
+      expect(reading.humidity).assertEqual('48%');
+      expect(reading.updated).assertEqual('08:30 / 08:29');
+      expect(widgetReadout({ tempValue: 20, tempUpdatedAt: now - 3600000 }, false, now).updated).assertEqual('');
     });
 
     it('widgetSensorDisplay', 0, () => {

@@ -27,7 +27,7 @@ const CACHE_NAME = 'xiaomi_home_cache';
 export class JsonCache {
   private readonly prefs: preferences.Preferences;
 
-  constructor(context: common.UIAbilityContext) {
+  constructor(context: common.Context) {
     this.prefs = preferences.getPreferencesSync(context, {
       name: CACHE_NAME
     });

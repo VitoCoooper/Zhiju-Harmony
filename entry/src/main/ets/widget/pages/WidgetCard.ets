@@ -19,12 +19,17 @@ struct WidgetCard {
   @LocalStorageProp('dev1Name') dev1Name: string = '打开智居';
   @LocalStorageProp('dev1Sub') dev1Sub: string = '点击查看设备';
   @LocalStorageProp('dev1CanToggle') dev1CanToggle: boolean = false;
+  @LocalStorageProp('dev1Known') dev1Known: boolean = false;
   @LocalStorageProp('dev1IsOn') dev1IsOn: boolean = false;
   @LocalStorageProp('dev1HasSensor') dev1HasSensor: boolean = false;
+  @LocalStorageProp('sensorTemp') sensorTemp: string = '';
+  @LocalStorageProp('sensorHum') sensorHum: string = '';
+  @LocalStorageProp('sensorTime') sensorTime: string = '';
   @LocalStorageProp('dev2Did') dev2Did: string = '';
   @LocalStorageProp('dev2Name') dev2Name: string = '';
   @LocalStorageProp('dev2Sub') dev2Sub: string = '';
   @LocalStorageProp('dev2CanToggle') dev2CanToggle: boolean = false;
+  @LocalStorageProp('dev2Known') dev2Known: boolean = false;
   @LocalStorageProp('dev2IsOn') dev2IsOn: boolean = false;
   @LocalStorageProp('dev2HasSensor') dev2HasSensor: boolean = false;
 
@@ -96,9 +101,9 @@ struct WidgetCard {
   }
 
   @Builder
-  powerToggleButton(deviceDid: string, isOn: boolean) {
+  powerToggleButton(deviceDid: string, isOn: boolean, known: boolean) {
     Row() {
-      Text(isOn ? '开' : '关')
+      Text(known ? (isOn ? '开' : '关') : '—')
         .fontSize(11)
         .fontWeight(FontWeight.Bold)
         .fontColor(isOn ? '#FFFFFF' : '#556070')
@@ -145,7 +150,39 @@ struct WidgetCard {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      if (this.isCompact) {
+      if (this.isCompact && !this.dev1CanToggle && this.dev1HasSensor) {
+        Column({ space: 2 }) {
+          Text(this.dev1Name)
+            .fontSize(12)
+            .fontColor('#405770')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.sensorTemp || this.sensorHum)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#10385B')
+            .maxFontSize(28)
+            .minFontSize(14)
+            .maxLines(1)
+            .layoutWeight(1)
+          if (this.sensorHum && this.sensorTemp) {
+            Text('湿度  ' + this.sensorHum)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#03698A')
+          }
+          Text(this.sensorTime + ' 更新')
+            .maxLines(1)
+            .fontSize(10)
+            .fontColor('#526C80')
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 10, right: 8, top: 7, bottom: 7 })
+        .borderRadius(14)
+        .backgroundColor('#F4FAFFFF')
+        .alignItems(HorizontalAlign.Start)
+        .onClick(() => { this.openApp(this.dev1Did); })
+      } else if (this.isCompact) {
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Text(this.dev1Name)
@@ -156,7 +193,7 @@ struct WidgetCard {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
             if (this.dev1CanToggle) {
-              this.powerToggleButton(this.dev1Did, this.dev1IsOn)
+              this.powerToggleButton(this.dev1Did, this.dev1IsOn, this.dev1Known)
             }
           }
           .width('100%')
@@ -201,7 +238,7 @@ struct WidgetCard {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               if (this.dev1CanToggle) {
-                this.powerToggleButton(this.dev1Did, this.dev1IsOn)
+                this.powerToggleButton(this.dev1Did, this.dev1IsOn, this.dev1Known)
               }
             }
             .width('100%')
@@ -246,7 +283,7 @@ struct WidgetCard {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
                 if (this.dev2CanToggle) {
-                  this.powerToggleButton(this.dev2Did, this.dev2IsOn)
+                  this.powerToggleButton(this.dev2Did, this.dev2IsOn, this.dev2Known)
                 }
               }
               .width('100%')

@@ -826,7 +826,17 @@ export struct DeviceDetailPage {
           return false;
         }
       }
-      await this.controller.setProperty(this.did, control.siid, control.piid, value);
+      if (control.readable && control.type === CapabilityControlType.TOGGLE && typeof value === 'boolean') {
+        const actual = await this.controller.setReadableSwitch(this.did, control.siid, control.piid, value);
+        if (actual !== value) {
+          this.recentWrites.delete(key);
+          this.updateValueState(key, actual);
+          this.errorMessage = '开关状态未确认，请稍后下拉刷新';
+          return false;
+        }
+      } else {
+        await this.controller.setProperty(this.did, control.siid, control.piid, value);
+      }
       writeSucceeded = true;
       this.recentWrites.set(key, { value: value, at: Date.now() });
       if (staged) {
@@ -4668,7 +4678,7 @@ export struct DeviceDetailPage {
             this.pageInfos.pop();
           })
 
-          Text(this.deviceName)
+          Text(this.writingProperties.length > 0 ? '正在同步设备状态…' : this.deviceName)
             .fontFamily(this.appFontFamily(this.deviceName))
             .fontSize(18)
             .fontWeight(FontWeight.Medium)

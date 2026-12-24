@@ -149,7 +149,7 @@ export class XiaomiDataService {
     return spec;
   }
 
-  async getDeviceSpecForDeviceCached(device: XiaomiDevice, context: common.UIAbilityContext): Promise<MIoTSpecInstance> {
+  async getDeviceSpecForDeviceCached(device: XiaomiDevice, context: common.Context): Promise<MIoTSpecInstance> {
     await this.ensureReady();
     const repository = new XiaomiSpecRepository(this.specParser, new JsonCache(context));
     const key = device.urn.trim() || 'model:' + device.model;

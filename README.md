@@ -2,7 +2,7 @@
 
 智居是一个开源的第三方米家客户端，适用于 HarmonyOS 5、6 和 7 手机。用米家 App 扫码登录后，可以查看家里的设备、控制开关、执行场景，也可以把常用设备放到手机桌面。
 
-[下载稳定版](https://github.com/VitoCoooper/Zhiju-Harmony/releases/latest) · [试用 v1.3.2 预览版](https://github.com/VitoCoooper/Zhiju-Harmony/releases/tag/v1.3.2-preview.1) · [侧载安装指南](docs/侧载安装指南.md) · [版本计划](ROADMAP.md)
+[下载稳定版](https://github.com/VitoCoooper/Zhiju-Harmony/releases/latest) · [试用 v1.3.2 预览版](https://github.com/VitoCoooper/Zhiju-Harmony/releases/tag/v1.3.2-preview.2) · [侧载安装指南](docs/侧载安装指南.md) · [版本计划](ROADMAP.md)
 
 ## 安装和登录
 
@@ -44,6 +44,12 @@ hdc install -r zhiju-v1.3.2-signed.hap
 深浅色跟随系统。可以选择预设背景或自己的照片，调整模糊程度和明暗，也可以导入字体、调整字号和字重。设置中提供数据备份和恢复。
 
 ## 更新记录
+
+### v1.3.2-preview.2
+
+- 每张 2×2 桌面卡片都能单独选设备了。
+- 修复了部分多键开关在首页重复显示的问题。
+- 开关操作后，如果设备还没返回状态，首页会显示「同步中」。
 
 ### v1.3.2-preview.1
 

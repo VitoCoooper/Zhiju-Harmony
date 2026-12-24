@@ -35,9 +35,9 @@ import { xiaomiDataService } from '../services/XiaomiDataService';
 import { LocalSceneStore } from '../storage/LocalSceneStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { deviceIconService } from '../services/DeviceIconService';
-import { WIDGET_PINNED_DIDS_KEY, WidgetSyncService } from '../services/WidgetSyncService';
+import { WidgetSyncService } from '../services/WidgetSyncService';
 import {
-  widgetWaterTemperature,
+  findInfoProperty, isEnvironmentSensorDevice, widgetSensorTargets, widgetWaterTemperature,
   StoredSensorProp,
   StoredSensorReading,
   parseFiniteSensorNumber
@@ -72,7 +72,6 @@ import { AppBackground } from '../components/AppBackground';
 import {
   RoomCandidate,
   RoomChip,
-  InfoSpecProperty,
   InfoPropertyTarget,
   InfoMetricRange,
   InfoDeviceEntry,
@@ -984,7 +983,11 @@ struct HomePage {
         return;
       }
       const controller = await xiaomiDataService.getDeviceController(device);
-      if (!DeviceRemovalStore.isRemoved(did)) await controller.setProperty(did, power.siid, power.piid, !current);
+      if (DeviceRemovalStore.isRemoved(did)) return;
+      const actual = await controller.setReadableSwitch(did, power.siid, power.piid, !current);
+      if (actual !== !current) {
+        this.getUIContext().getPromptAction().showToast({ message: '开关状态未确认，请稍后刷新' });
+      }
     } catch (err) {
       this.getUIContext().getPromptAction().showToast({ message: '开关操作未确认，请核对设备状态' });
       await this.refreshQuickSwitchState(device, power);
@@ -1560,7 +1563,13 @@ struct HomePage {
       const widgetExtraTempTargets: InfoPropertyTarget[] = [];
       const widgetExtraHumTargets: InfoPropertyTarget[] = [];
       const widgetSensorProps: Record<string, StoredSensorProp> = {};
-      const pinnedWidgetDids = AppSettingsStore.getStringArray(WIDGET_PINNED_DIDS_KEY, []);
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const pinnedWidgetDids = new Set<string>();
+      for (const compact of [true, false]) {
+        for (const id of WidgetSyncService.deviceFormIds(context, compact)) {
+          for (const did of WidgetSyncService.devicePins(context, id, compact)) pinnedWidgetDids.add(did);
+        }
+      }
       const pm25Targets: InfoPropertyTarget[] = [];
       const switchTargets: InfoPropertyTarget[] = [];
       for (let i = 0; i < familyDevices.length; i++) {
@@ -1575,8 +1584,8 @@ struct HomePage {
         // 避免饮水机、灭蚊灯、插座等带温度属性的设备污染数据；
         // 水温只供桌面卡片使用，即使设备被改名为“温度计”也不计入室温。
         const waterTemp = widgetWaterTemperature(device.model);
-        const environmentOnly = waterTemp === null && this.isEnvironmentSensorDevice(device);
-        const isPinnedWidget = pinnedWidgetDids.indexOf(device.did) >= 0;
+        const environmentOnly = waterTemp === null && isEnvironmentSensorDevice(device);
+        const isPinnedWidget = pinnedWidgetDids.has(device.did);
         let spec: MIoTSpecInstance;
         try {
           spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, this.getUIContext().getHostContext() as common.UIAbilityContext);
@@ -1587,10 +1596,8 @@ struct HomePage {
         }
         const switchProp = findPrimaryPower(spec);
         const probeWidgetSensor = environmentOnly || (isPinnedWidget && switchProp === null);
-        const temperatureProp = waterTemp ?? (probeWidgetSensor ? this.findInfoProperty(spec, ['temperature'],
-          ['target', 'set', 'color-temperature', 'colour-temperature', 'color temperature',
-            'colour temperature', 'color.temperature', 'colour.temperature'],
-          ['kelvin', 'k']) : null);
+        const targets = widgetSensorTargets(device.model, spec, probeWidgetSensor);
+        const temperatureProp = targets.temperature;
         if (temperatureProp !== null) {
           const temperatureTarget: InfoPropertyTarget = {
             did: device.did,
@@ -1606,7 +1613,7 @@ struct HomePage {
             widgetExtraTempTargets.push(temperatureTarget);
           }
         }
-        const humidityProp = probeWidgetSensor ? this.findInfoProperty(spec, ['humidity'], ['target', 'set'], []) : null;
+        const humidityProp = targets.humidity;
         if (humidityProp !== null) {
           const humidityTarget: InfoPropertyTarget = {
             did: device.did,
@@ -1632,7 +1639,7 @@ struct HomePage {
             humUnit: humidityProp !== null ? humidityProp.unit : undefined
           };
         }
-        const pm25Prop = this.findInfoProperty(spec, ['pm2.5'], [], []);
+        const pm25Prop = findInfoProperty(spec, ['pm25', 'pm25density', 'pm25concentration', 'pm25浓度']);
         if (pm25Prop !== null) {
           const pm25Target: InfoPropertyTarget = {
             did: device.did,
@@ -1763,66 +1770,6 @@ struct HomePage {
       parts.push(`${device.name}(${device.did},${device.online ? '在线' : '离线'},${device.roomName})`);
     }
     return parts.join(' | ');
-  }
-
-  private findInfoProperty(
-    spec: MIoTSpecInstance,
-    keywords: string[],
-    excludes: string[],
-    excludeUnits: string[]
-  ): InfoSpecProperty | null {
-    for (let i = 0; i < spec.services.length; i++) {
-      const service = spec.services[i];
-      for (let j = 0; j < service.properties.length; j++) {
-        const prop = service.properties[j];
-        if (!prop.readable) {
-          continue;
-        }
-        const format = prop.format.toLowerCase();
-        if (format !== 'float' && format !== 'int') {
-          continue;
-        }
-        const unitKey = prop.unit.trim().toLowerCase();
-        let unitExcluded = false;
-        for (let u = 0; u < excludeUnits.length; u++) {
-          if (unitKey === excludeUnits[u]) {
-            unitExcluded = true;
-            break;
-          }
-        }
-        if (unitExcluded) {
-          continue;
-        }
-        const text = `${prop.name} ${prop.description} ${prop.type} ${prop.unit}`.toLowerCase()
-          .split('_').join('.');
-        let matched = false;
-        for (let k = 0; k < keywords.length; k++) {
-          if (text.includes(keywords[k])) {
-            matched = true;
-            break;
-          }
-        }
-        if (!matched) {
-          continue;
-        }
-        let excluded = false;
-        for (let m = 0; m < excludes.length; m++) {
-          if (text.includes(excludes[m])) {
-            excluded = true;
-            break;
-          }
-        }
-        if (excluded) {
-          continue;
-        }
-        return {
-          siid: service.iid,
-          piid: prop.iid,
-          unit: prop.unit
-        };
-      }
-    }
-    return null;
   }
 
   private async fetchSwitchOnDevices(
@@ -2040,14 +1987,6 @@ struct HomePage {
   }
 
   /** 环境数据设备判断：温度计/温湿度计/空气净化器等（概览温湿度只取这些设备） */
-  private isEnvironmentSensorDevice(device: XiaomiDevice): boolean {
-    const text = `${device.model} ${device.name}`.toLowerCase();
-    return text.includes('sensor') || text.includes('thermometer') || text.includes('hygro') ||
-      text.includes('miaomiaoce') || text.includes('温湿度') || text.includes('温度计') ||
-      text.includes('湿度计') || text.includes('airpurifier') || text.includes('air_purifier') ||
-      text.includes('净化');
-  }
-
   private isDeviceExcluded(did: string): boolean {
     return this.infoExcludedDevices.indexOf(did) >= 0;
   }
@@ -3530,7 +3469,7 @@ struct HomePage {
       return '离线';
     }
     if (this.quickPending.includes(device.did)) {
-      return '处理中';
+      return '同步中';
     }
     const state = this.quickPowerStates[device.did];
     if (state !== undefined && !this.confirmedPower.has(device.did)) {

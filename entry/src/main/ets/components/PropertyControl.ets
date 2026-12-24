@@ -98,10 +98,6 @@ export struct PropertyControl {
     this.draft = this.stringOf(this.value);
   }
 
-  private boolOf(input: Object | undefined): boolean {
-    return switchState(input) === true;
-  }
-
   private numberOf(input: Object | undefined): number {
     const num = Number(input);
     return Number.isNaN(num) ? 0 : num;
@@ -123,11 +119,13 @@ export struct PropertyControl {
       }
     }
     if (this.isTemperatureReadout()) {
+      if (typeof value === 'boolean' || !String(value).trim() || !Number.isFinite(Number(value))) return '--';
       const number = this.numberOf(value);
       return `${this.formatNumber(this.fahrenheitMode() ? celsiusToFahrenheit(number) : number)}${this.valueUnitText()}`;
     }
     if (this.control.format === 'bool') {
-      return this.boolOf(value) ? '开启' : '关闭';
+      const state = switchState(value);
+      return state === undefined ? '--' : (state ? '开启' : '关闭');
     }
     return String(value) + this.control.unit;
   }

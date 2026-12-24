@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { switchState } from '../components/CapabilityRenderer';
 import { DeviceEventBus, DeviceEventName, DeviceEventListener } from '../events/DeviceEventBus';
 import { XiaomiDeviceOfflineError } from '../models/XiaomiErrors';
 import { XiaomiCloudClient } from '../cloud/XiaomiCloudClient';
@@ -97,7 +98,7 @@ export class DeviceController {
     return result;
   }
 
-  async setProperty(
+  private async writeProperty(
     did: string,
     siid: number,
     piid: number,
@@ -110,6 +111,29 @@ export class DeviceController {
     checkDeviceReply(result);
     FeedbackLogService.recordOperation('DEVICE',
       `设置属性结果 did=${did} siid=${siid} piid=${piid} result=${result === undefined ? 'undefined' : JSON.stringify(result)}`);
+    return result;
+  }
+
+  async setReadableSwitch(did: string, siid: number, piid: number, expected: boolean): Promise<boolean | undefined> {
+    await this.writeProperty(did, siid, piid, expected);
+    let actual: boolean | undefined = undefined;
+    // 部分固件先确认收到指令，稍后才更新属性。仅重读，不重复写入。
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt) await new Promise<void>((resolve) => { setTimeout(resolve, 700); });
+      try {
+        actual = switchState(await this.getProperty(did, siid, piid));
+        if (actual === expected) break;
+      } catch (_err) {
+        actual = undefined;
+      }
+    }
+    const change: DevicePropertyResult = { did, siid, piid, value: actual };
+    this.eventBus.publish('property_changed', did, change);
+    return actual;
+  }
+
+  async setProperty(did: string, siid: number, piid: number, value: Object): Promise<Object | undefined> {
+    const result = await this.writeProperty(did, siid, piid, value);
     const change: DevicePropertyResult = { did: did, siid: siid, piid: piid, value: value };
     this.eventBus.publish('property_changed', did, change);
     return result;

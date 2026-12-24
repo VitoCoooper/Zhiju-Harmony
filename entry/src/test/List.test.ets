@@ -20,7 +20,9 @@
  */
 
 import localUnitTest from './LocalUnit.test';
+import deviceCompatibility from './compat/DeviceCompatibility.test';
 
 export default function testsuite() {
   localUnitTest();
+  deviceCompatibility();
 }

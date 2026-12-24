@@ -6,21 +6,24 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { formBindingData, formProvider } from '@kit.FormKit';
-import { ALL_HOMES_ID, XiaomiScene } from '../models/XiaomiHomeModels';
+import { ALL_HOMES_ID, XiaomiHome, XiaomiDevice, XiaomiScene } from '../models/XiaomiHomeModels';
 import { DevicePropertyParam } from '../controllers/DeviceTransport';
 import { xiaomiDataService } from './XiaomiDataService';
-import { switchState } from '../components/CapabilityRenderer';
+import { snapshotDevices } from '../repositories/XiaomiHomeRepository';
+import { findPrimaryPower, switchState } from '../components/CapabilityRenderer';
 import { REMOVED_KEY } from '../storage/DeviceRemovalStore';
 import { Logger } from '../utils/Logger';
 import {
+  widgetDeviceOrder, widgetDevices, visiblePins, widgetSensorTargets, isEnvironmentSensorDevice,
   widgetWaterTemperature,
   StoredSensorProp,
   StoredSensorReading,
   mergeSensorReading,
-  formatWidgetSensorSummary,
+  formatWidgetSensorSummary, widgetReadout,
   parseFiniteSensorNumber,
   resolveWidgetDeviceSub
 } from '../utils/WidgetSensorUtils';
@@ -36,7 +39,10 @@ const QUICK_POWER_PROPS_KEY = 'quick_power_props_v2';
 const QUICK_POWER_STATES_KEY = 'quick_power_states_v2';
 const TEMPERATURE_FAHRENHEIT_KEY = 'temperatureFahrenheit';
 
-export const WIDGET_PINNED_DIDS_KEY = 'widget_pinned_dids_v1';
+export function widgetPinKey(formId: string, compact: boolean): string {
+  const key = compact ? 'widget_compact_did_v1' : 'widget_pinned_dids_v1';
+  return formId ? key + '_' + formId : key;
+}
 export const WIDGET_PINNED_SCENES_KEY = 'widget_pinned_scenes_v1';
 export const WIDGET_CACHED_SCENES_KEY = 'widget_cached_scenes_v1';
 export const WIDGET_SENSOR_PROPS_KEY = 'widget_sensor_props_v1';
@@ -65,12 +71,17 @@ export interface WidgetPayload {
   dev1Sub: string;
   dev1CanToggle: boolean;
   dev1IsOn: boolean;
+  dev1Known: boolean;
   dev1HasSensor: boolean;
+  sensorTemp: string;
+  sensorHum: string;
+  sensorTime: string;
   dev2Did: string;
   dev2Name: string;
   dev2Sub: string;
   dev2CanToggle: boolean;
   dev2IsOn: boolean;
+  dev2Known: boolean;
   dev2HasSensor: boolean;
 }
 
@@ -105,7 +116,47 @@ interface StoredQuickPowerProp {
 }
 
 export class WidgetSyncService {
-  private static sensorRefreshInFlight: boolean = false;
+  private static pendingSwitches: Set<string> = new Set<string>();
+  private static sensorRefresh: Promise<void> | null = null;
+
+  static async syncPublishedForms(context: common.Context): Promise<void> {
+    if (deviceInfo.sdkApiVersion < 20) return;
+    try {
+      const forms = await formProvider.getPublishedRunningFormInfos();
+      const entries: StoredFormEntry[] = [];
+      for (const form of forms) {
+        if (form.formName !== FORM_NAME_HOME && form.formName !== FORM_NAME_SCENE) continue;
+        if (!form.formId || entries.some((item: StoredFormEntry) => item.formId === form.formId)) continue;
+        entries.push({ formId: form.formId, formName: form.formName, dimension: form.dimension });
+      }
+      if (entries.length) {
+        const order = WidgetSyncService.loadForms(context).map((entry: StoredFormEntry) => entry.formId);
+        entries.sort((a: StoredFormEntry, b: StoredFormEntry) => {
+          const left = order.indexOf(a.formId);
+          const right = order.indexOf(b.formId);
+          return (left < 0 ? order.length : left) - (right < 0 ? order.length : right);
+        });
+        WidgetSyncService.saveForms(context, entries);
+      }
+    } catch (_err) {
+      // 系统查询不可用时，保留卡片生命周期回调登记的记录。
+    }
+  }
+
+  static deviceFormIds(context: common.Context, compact: boolean): string[] {
+    const dimension = compact ? FORM_DIMENSION_2X2 : FORM_DIMENSION_2X4;
+    return WidgetSyncService.loadForms(context)
+      .filter((form: StoredFormEntry) => form.formName === FORM_NAME_HOME && form.dimension === dimension)
+      .map((form: StoredFormEntry) => form.formId);
+  }
+
+  static devicePins(context: common.Context, formId: string, compact: boolean): string[] {
+    const prefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
+    const fallback = prefs.getSync(widgetPinKey('', compact), '');
+    const value = prefs.getSync(widgetPinKey(formId, compact), fallback);
+    if (compact) return typeof value === 'string' && value ? [value] : [];
+    return WidgetSyncService.parseStringArray(value);
+  }
 
   static saveSensorSnapshot(
     context: common.Context,
@@ -182,10 +233,21 @@ export class WidgetSyncService {
 
   /** 拉取桌面卡片上展示的环境传感器（温度计/温湿度计等）最新温湿度并推送刷新 */
   static async refreshWidgetSensors(context: common.Context, formId: string = ''): Promise<void> {
-    if (WidgetSyncService.sensorRefreshInFlight) {
-      return;
+    // 正在刷新时合并后续请求，下一轮按最新卡片配置重新取数。
+    if (WidgetSyncService.sensorRefresh) {
+      await WidgetSyncService.sensorRefresh;
+      if (WidgetSyncService.sensorRefresh) return WidgetSyncService.sensorRefresh;
+      formId = '';
     }
-    WidgetSyncService.sensorRefreshInFlight = true;
+    WidgetSyncService.sensorRefresh = WidgetSyncService.readWidgetSensors(context, formId);
+    try {
+      await WidgetSyncService.sensorRefresh;
+    } finally {
+      WidgetSyncService.sensorRefresh = null;
+    }
+  }
+
+  private static async readWidgetSensors(context: common.Context, formId: string): Promise<void> {
     try {
       const settingsPrefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
       const sensorProps = WidgetSyncService.parseSensorProps(settingsPrefs.getSync(WIDGET_SENSOR_PROPS_KEY, ''));
@@ -198,7 +260,7 @@ export class WidgetSyncService {
         if (entry.formName === FORM_NAME_SCENE) {
           continue;
         }
-        const payload = WidgetSyncService.buildPayload(context, entry.dimension);
+        const payload = WidgetSyncService.buildPayload(context, entry.dimension, entry.formId);
         if (payload.dev1Did.length > 0) {
           targetDidSet.add(payload.dev1Did);
         }
@@ -211,22 +273,33 @@ export class WidgetSyncService {
       }
 
       const devices = WidgetSyncService.loadCachedDevices(context);
-      const targetDids = Array.from(targetDidSet).filter((did: string) => {
-        const device = devices[did];
-        if (!device || device['online'] !== true) return false;
-        // 升级前添加的卡片可能尚未由首页建立传感器索引。
-        const water = widgetWaterTemperature(String(device['model']));
-        if (water) sensorProps[did] = { tempSiid: water.siid, tempPiid: water.piid, tempUnit: water.unit };
-        return sensorProps[did] !== undefined;
-      });
-      if (!targetDids.length) return;
+      const targetDids = Array.from(targetDidSet);
+      const propsPatch: Record<string, StoredSensorProp> = {};
       const controller = await xiaomiDataService.getDeviceController();
       const readingsPatch: Record<string, StoredSensorReading> = {};
       let updated = false;
 
       for (let i = 0; i < targetDids.length; i++) {
         const did = targetDids[i];
-        const prop = sensorProps[did];
+        const device = devices[did];
+        if (!device?.online) continue;
+        const water = widgetWaterTemperature(device.model);
+        if (water) {
+          propsPatch[did] = { tempSiid: water.siid, tempPiid: water.piid, tempUnit: water.unit };
+        } else if (!sensorProps[did]) {
+          try {
+            const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+            const targets = widgetSensorTargets(device.model, spec, isEnvironmentSensorDevice(device) || !findPrimaryPower(spec));
+            if (!targets.temperature && !targets.humidity) continue;
+            propsPatch[did] = {
+              tempSiid: targets.temperature?.siid, tempPiid: targets.temperature?.piid, tempUnit: targets.temperature?.unit,
+              humSiid: targets.humidity?.siid, humPiid: targets.humidity?.piid, humUnit: targets.humidity?.unit
+            };
+          } catch (_err) {
+            continue;
+          }
+        }
+        const prop = propsPatch[did] ?? sensorProps[did];
         const params: DevicePropertyParam[] = [];
         const hasTemp = typeof prop.tempSiid === 'number' && typeof prop.tempPiid === 'number';
         const hasHum = typeof prop.humSiid === 'number' && typeof prop.humPiid === 'number';
@@ -268,14 +341,12 @@ export class WidgetSyncService {
         }
       }
 
-      if (updated) {
-        WidgetSyncService.saveSensorSnapshot(context, {} as Record<string, StoredSensorProp>, readingsPatch);
+      if (updated || Object.keys(propsPatch).length > 0) {
+        WidgetSyncService.saveSensorSnapshot(context, propsPatch, readingsPatch);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       Logger.warn('widget refreshWidgetSensors error err=%{public}s', msg);
-    } finally {
-      WidgetSyncService.sensorRefreshInFlight = false;
     }
   }
 
@@ -303,6 +374,13 @@ export class WidgetSyncService {
         entries.push({ formId: formId, formName: formName, dimension: dimension });
       }
       WidgetSyncService.saveForms(context, entries);
+      if (!updated && formName === FORM_NAME_HOME) {
+        for (const item of entries) {
+          if (item.formId !== formId && item.dimension === dimension && item.formName === FORM_NAME_HOME) {
+            WidgetSyncService.updateSingleForm(context, item.formId);
+          }
+        }
+      }
     } catch (_err) {
     }
   }
@@ -316,6 +394,11 @@ export class WidgetSyncService {
         (item: StoredFormEntry): boolean => item.formId !== formId
       );
       WidgetSyncService.saveForms(context, entries);
+      const prefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
+      prefs.deleteSync(widgetPinKey(formId, true));
+      prefs.deleteSync(widgetPinKey(formId, false));
+      WidgetSyncService.refreshAllWidgets(context);
+      prefs.flush().catch((): void => {});
     } catch (_err) {
     }
   }
@@ -439,7 +522,7 @@ export class WidgetSyncService {
     };
   }
 
-  static buildPayload(context: common.Context, dimension: number = FORM_DIMENSION_2X4): WidgetPayload {
+  static buildPayload(context: common.Context, dimension: number, formId: string): WidgetPayload {
     const isCompact = dimension === FORM_DIMENSION_2X2;
     const fallback: WidgetPayload = {
       homeName: '我的家庭',
@@ -451,12 +534,17 @@ export class WidgetSyncService {
       dev1Sub: '点击进入应用',
       dev1CanToggle: false,
       dev1IsOn: false,
+      dev1Known: false,
       dev1HasSensor: false,
+      sensorTemp: '',
+      sensorHum: '',
+      sensorTime: '',
       dev2Did: '',
       dev2Name: '',
       dev2Sub: '',
       dev2CanToggle: false,
       dev2IsOn: false,
+      dev2Known: false,
       dev2HasSensor: false
     };
     try {
@@ -465,7 +553,9 @@ export class WidgetSyncService {
       const selectedHomeId = typeof selectedHomeIdRaw === 'string' ? selectedHomeIdRaw : '';
       const selectedHomeNameRaw = settingsPrefs.getSync('selectedHomeName', '');
       const selectedHomeName = typeof selectedHomeNameRaw === 'string' ? selectedHomeNameRaw : '';
-      const pinnedDids = WidgetSyncService.parseStringArray(settingsPrefs.getSync(WIDGET_PINNED_DIDS_KEY, ''));
+      const compactDid = isCompact ? WidgetSyncService.devicePins(context, formId, true)[0] ?? '' : '';
+      const wideId = isCompact ? WidgetSyncService.deviceFormIds(context, false)[0] ?? '' : formId;
+      const pins = WidgetSyncService.devicePins(context, wideId, false);
       const favoriteDids = WidgetSyncService.parseStringArray(settingsPrefs.getSync(FAVORITES_KEY, ''));
       const nameOverrides = WidgetSyncService.parseStringMap(settingsPrefs.getSync(NAME_OVERRIDES_KEY, ''));
       const powerProps = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
@@ -486,119 +576,47 @@ export class WidgetSyncService {
       const homesRaw = snapshot['homesJson'];
       const devicesRaw = snapshot['devicesJson'];
 
-      let homeName = selectedHomeName.length > 0 ? selectedHomeName : '我的家庭';
-      let allowedDids: Set<string> | null = null;
-      if (typeof homesRaw === 'string' && homesRaw.length > 0) {
-        const homes = JSON.parse(homesRaw) as Array<Record<string, Object>>;
-        if (Array.isArray(homes) && homes.length > 0) {
-          if (selectedHomeId === ALL_HOMES_ID) {
-            homeName = '全部家庭';
-          } else {
-            let targetHome: Record<string, Object> | null = null;
-            if (selectedHomeId.length > 0) {
-              for (let i = 0; i < homes.length; i++) {
-                if (homes[i]['homeId'] === selectedHomeId) {
-                  targetHome = homes[i];
-                  break;
-                }
-              }
-            }
-            if (targetHome === null) {
-              targetHome = homes[0];
-            }
-            if (typeof targetHome['name'] === 'string' && (targetHome['name'] as string).length > 0) {
-              homeName = targetHome['name'] as string;
-            }
-            const didsRaw = targetHome['dids'];
-            if (Array.isArray(didsRaw)) {
-              allowedDids = new Set<string>();
-              for (let i = 0; i < didsRaw.length; i++) {
-                if (typeof didsRaw[i] === 'string') {
-                  allowedDids.add(didsRaw[i] as string);
-                }
-              }
-            }
-          }
-        }
+      const homes = JSON.parse(String(homesRaw || '[]')) as XiaomiHome[];
+      const homeId = selectedHomeId || homes[0]?.homeId || '';
+      const home = homes.find((item: XiaomiHome) => item.homeId === homeId);
+      let homeName = homeId === ALL_HOMES_ID ? '全部家庭' : home?.name || selectedHomeName || '我的家庭';
+      const ids = WidgetSyncService.deviceFormIds(context, isCompact);
+      const index = ids.indexOf(formId);
+      if (ids.length > 1 && index >= 0) homeName = `${index + 1} · ${homeName}`;
+      const devices = snapshotDevices(JSON.parse(String(devicesRaw || '{}')) as Record<string, XiaomiDevice>);
+      const hidden = WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, ''));
+      const available = widgetDevices(Object.values(devices), homeId, hidden);
+      const pinnedDids = visiblePins(widgetDeviceOrder(pins, compactDid, isCompact), available);
+      const online = available.filter((device: XiaomiDevice) => device.online);
+      const onlineCount = online.length;
+      const totalCount = available.length;
+      const ordered = pinnedDids.map((did: string) => devices[did]);
+      const favorites: XiaomiDevice[] = [];
+      const switches: XiaomiDevice[] = [];
+      const others: XiaomiDevice[] = [];
+      for (const device of online) {
+        if (pinnedDids.includes(device.did)) continue;
+        if (favoriteDids.includes(device.did)) favorites.push(device);
+        else if (powerProps[device.did]?.used) switches.push(device);
+        else others.push(device);
       }
-
-      let onlineCount = 0;
-      let totalCount = 0;
-      const pinnedList: Array<Record<string, Object>> = [];
-      const favOnline: Array<Record<string, Object>> = [];
-      const toggleableOnline: Array<Record<string, Object>> = [];
-      const otherOnline: Array<Record<string, Object>> = [];
-      if (typeof devicesRaw === 'string' && devicesRaw.length > 0) {
-        const devicesMap = JSON.parse(devicesRaw) as Record<string, Record<string, Object>>;
-        const hidden = new Set<string>(WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, '')));
-        // 按用户自选卡片设备顺序优先加入（即便设备暂离线也保留占位，方便知晓状态）
-        const pinnedSet = new Set<string>();
-        for (let i = 0; i < pinnedDids.length; i++) {
-          const did = pinnedDids[i];
-          const dev = devicesMap[did];
-          if (dev !== undefined && !hidden.has(did)) {
-            pinnedList.push(dev);
-            pinnedSet.add(did);
-          }
-        }
-        const keys = Object.keys(devicesMap);
-        for (let i = 0; i < keys.length; i++) {
-          const did = keys[i];
-          const d = devicesMap[did];
-          if (d === undefined || hidden.has(did)) {
-            continue;
-          }
-          if (allowedDids !== null && allowedDids.size > 0 && !allowedDids.has(did)) {
-            continue;
-          }
-          totalCount++;
-          if (d['online'] === true) {
-            onlineCount++;
-            if (pinnedSet.has(did)) {
-              continue;
-            }
-            const prop = powerProps[did];
-            const canToggle = prop !== undefined && prop.used;
-            if (favoriteDids.indexOf(did) >= 0) {
-              favOnline.push(d);
-            } else if (canToggle) {
-              toggleableOnline.push(d);
-            } else {
-              otherOnline.push(d);
-            }
-          }
-        }
-      }
-
-      const ordered: Array<Record<string, Object>> = [];
-      for (let i = 0; i < pinnedList.length; i++) {
-        ordered.push(pinnedList[i]);
-      }
-      for (let i = 0; i < favOnline.length; i++) {
-        ordered.push(favOnline[i]);
-      }
-      for (let i = 0; i < toggleableOnline.length; i++) {
-        ordered.push(toggleableOnline[i]);
-      }
-      for (let i = 0; i < otherOnline.length; i++) {
-        ordered.push(otherOnline[i]);
-      }
+      ordered.push(...favorites, ...switches, ...others);
 
       const dev1 = ordered.length > 0 ? ordered[0] : undefined;
       const dev2 = !isCompact && ordered.length > 1 ? ordered[1] : undefined;
 
-      const dev1Did = dev1 !== undefined && typeof dev1['did'] === 'string' ? (dev1['did'] as string) : '';
-      const dev2Did = dev2 !== undefined && typeof dev2['did'] === 'string' ? (dev2['did'] as string) : '';
-      const dev1Online = dev1 !== undefined && dev1['online'] === true;
-      const dev2Online = dev2 !== undefined && dev2['online'] === true;
+      const dev1Did = dev1?.did ?? '';
+      const dev2Did = dev2?.did ?? '';
+      const dev1Online = dev1?.online === true;
+      const dev2Online = dev2?.online === true;
       const dev1Prop = dev1Did.length > 0 ? powerProps[dev1Did] : undefined;
       const dev2Prop = dev2Did.length > 0 ? powerProps[dev2Did] : undefined;
       const dev1CanToggle = dev1Online && dev1Prop !== undefined && dev1Prop.used;
       const dev2CanToggle = dev2Online && dev2Prop !== undefined && dev2Prop.used;
       const dev1State = dev1Online && dev1Did.length > 0 ? powerStates[dev1Did] : undefined;
       const dev2State = dev2Online && dev2Did.length > 0 ? powerStates[dev2Did] : undefined;
-      const dev1SensorSummary = dev1Online && dev1Did.length > 0
-        ? formatWidgetSensorSummary(sensorReadings[dev1Did], useFahrenheit) : '';
+      const reading = widgetReadout(dev1Online ? sensorReadings[dev1Did] : undefined, useFahrenheit);
+      const dev1SensorSummary = [reading.temperature, reading.humidity].filter((v: string) => v.length > 0).join(' · ');
       const dev2SensorSummary = dev2Online && dev2Did.length > 0
         ? formatWidgetSensorSummary(sensorReadings[dev2Did], useFahrenheit) : '';
 
@@ -612,12 +630,17 @@ export class WidgetSyncService {
         dev1Sub: WidgetSyncService.resolveDeviceSub(dev1, dev1State, dev1SensorSummary),
         dev1CanToggle: dev1CanToggle,
         dev1IsOn: dev1State === true,
+        dev1Known: dev1State !== undefined,
         dev1HasSensor: dev1SensorSummary.length > 0,
+        sensorTemp: reading.temperature,
+        sensorHum: reading.humidity,
+        sensorTime: reading.updated,
         dev2Did: dev2Did,
         dev2Name: dev2 !== undefined ? WidgetSyncService.resolveDeviceName(dev2, nameOverrides, '') : '',
         dev2Sub: dev2 !== undefined ? WidgetSyncService.resolveDeviceSub(dev2, dev2State, dev2SensorSummary) : '',
         dev2CanToggle: dev2CanToggle,
         dev2IsOn: dev2State === true,
+        dev2Known: dev2State !== undefined,
         dev2HasSensor: dev2SensorSummary.length > 0
       };
     } catch (_err) {
@@ -655,51 +678,34 @@ export class WidgetSyncService {
     }
   }
 
+  private static canToggle(context: common.Context, formId: string, did: string): boolean {
+    const entry = WidgetSyncService.loadForms(context).find((form: StoredFormEntry) => form.formId === formId);
+    if (!entry || entry.formName !== FORM_NAME_HOME) return false;
+    const card = WidgetSyncService.buildPayload(context, entry.dimension, formId);
+    return (card.dev1Did === did && card.dev1CanToggle) || (card.dev2Did === did && card.dev2CanToggle);
+  }
+
   /** 从桌面卡片直接切换设备电源，并同步更新本地持久化状态和所有卡片 */
   static async toggleDeviceFromWidget(context: common.Context, did: string, formId: string): Promise<void> {
-    if (did.length === 0) {
-      return;
-    }
+    if (!did || WidgetSyncService.pendingSwitches.has(did)) return;
+    WidgetSyncService.pendingSwitches.add(did);
     try {
-      const settingsPrefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
-      const powerProps = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
-      const powerStates = WidgetSyncService.parseQuickPowerStates(settingsPrefs.getSync(QUICK_POWER_STATES_KEY, ''));
-      const prop = powerProps[did];
-      if (!prop?.used || WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, '')).includes(did)) {
-        WidgetSyncService.updateSingleForm(context, formId);
-        return;
-      }
-
-      const controller = await xiaomiDataService.getDeviceController();
-      let current: boolean | undefined = powerStates[did];
-      if (current === undefined) {
-        const live = await controller.getProperty(did, prop.siid, prop.piid);
-        current = switchState(live);
-      }
-      if (current === undefined || WidgetSyncService.parseStringArray(settingsPrefs.getSync(REMOVED_KEY, '')).includes(did)) {
-        WidgetSyncService.updateSingleForm(context, formId);
-        return;
-      }
-      const nextState = !current;
-
-      // 乐观更新卡片显示，再下发指令，失败时回滚
-      const optimistic = WidgetSyncService.cloneBoolMap(powerStates);
-      optimistic[did] = nextState;
-      WidgetSyncService.savePowerStates(settingsPrefs, optimistic);
+      const prefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
+      const prop = WidgetSyncService.parseQuickPowerProps(prefs.getSync(QUICK_POWER_PROPS_KEY, ''))[did];
+      if (!prop?.used || !WidgetSyncService.canToggle(context, formId, did)) return;
       WidgetSyncService.refreshAllWidgets(context);
-
-      try {
-        await controller.setProperty(did, prop.siid, prop.piid, nextState);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        Logger.warn('widget toggle failed did=%{public}s err=%{public}s', did, msg);
-        WidgetSyncService.savePowerStates(settingsPrefs, powerStates);
-        WidgetSyncService.refreshAllWidgets(context);
-      }
+      const controller = await xiaomiDataService.getDeviceController();
+      const current = switchState(await controller.getProperty(did, prop.siid, prop.piid));
+      if (current === undefined || !WidgetSyncService.canToggle(context, formId, did)) return;
+      const actual = await controller.setReadableSwitch(did, prop.siid, prop.piid, !current);
+      const states = WidgetSyncService.parseQuickPowerStates(prefs.getSync(QUICK_POWER_STATES_KEY, ''));
+      states[did] = actual;
+      WidgetSyncService.savePowerStates(prefs, states);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      Logger.warn('widget toggle error did=%{public}s err=%{public}s', did, msg);
-      WidgetSyncService.updateSingleForm(context, formId);
+      Logger.warn('widget toggle error: %{public}s', err instanceof Error ? err.message : '开关状态未确认');
+    } finally {
+      WidgetSyncService.pendingSwitches.delete(did);
+      WidgetSyncService.refreshAllWidgets(context);
     }
   }
 
@@ -711,7 +717,7 @@ export class WidgetSyncService {
       });
       return;
     }
-    const data = WidgetSyncService.buildPayload(context, entry.dimension);
+    const data = WidgetSyncService.buildPayload(context, entry.dimension, entry.formId);
     formProvider.updateForm(formId, formBindingData.createFormBindingData(data)).catch((): void => {
     });
   }
@@ -730,7 +736,7 @@ export class WidgetSyncService {
             .catch((): void => {
             });
         } else {
-          const payload = WidgetSyncService.buildPayload(context, entry.dimension);
+          const payload = WidgetSyncService.buildPayload(context, entry.dimension, entry.formId);
           formProvider.updateForm(entry.formId, formBindingData.createFormBindingData(payload))
             .catch((): void => {
             });
@@ -741,46 +747,30 @@ export class WidgetSyncService {
   }
 
   private static resolveDeviceName(
-    device: Record<string, Object> | undefined,
+    device: XiaomiDevice | undefined,
     overrides: Record<string, string>,
     emptyFallback: string
   ): string {
-    if (device === undefined) {
-      return emptyFallback;
-    }
-    const did = typeof device['did'] === 'string' ? (device['did'] as string) : '';
-    if (did.length > 0) {
-      const custom = overrides[did];
-      if (custom !== undefined && custom.length > 0) {
-        return custom;
-      }
-    }
-    if (typeof device['name'] === 'string' && (device['name'] as string).length > 0) {
-      return device['name'] as string;
-    }
-    return emptyFallback;
+    return device ? overrides[device.did] || device.name || emptyFallback : emptyFallback;
   }
 
   private static resolveDeviceSub(
-    device: Record<string, Object> | undefined,
+    device: XiaomiDevice | undefined,
     powerOn: boolean | undefined,
     sensorSummary: string
   ): string {
-    if (device === undefined) {
-      return '点击打开智居';
-    }
-    const room = typeof device['roomName'] === 'string' ? (device['roomName'] as string) : '';
-    return resolveWidgetDeviceSub(device['online'] === true, room, powerOn, sensorSummary);
+    if (device && WidgetSyncService.pendingSwitches.has(device.did)) return '同步中…';
+    return device ? resolveWidgetDeviceSub(device.online, device.roomName || '', powerOn, sensorSummary) : '点击打开智居';
   }
 
-  private static loadCachedDevices(context: common.Context): Record<string, Record<string, Object>> {
+  private static loadCachedDevices(context: common.Context): Record<string, XiaomiDevice> {
     try {
       const cachePrefs = preferences.getPreferencesSync(context, { name: CACHE_STORE_NAME });
       const raw = cachePrefs.getSync(HOME_SNAPSHOT_KEY, '');
       if (typeof raw !== 'string' || !raw) return {};
       const snapshot = JSON.parse(raw) as Record<string, Object>;
       const devices = snapshot['devicesJson'];
-      if (typeof devices === 'string' && devices) return JSON.parse(devices) as Record<string, Record<string, Object>>;
+      if (typeof devices === 'string' && devices) return snapshotDevices(JSON.parse(devices) as Record<string, XiaomiDevice>);
     } catch (_err) {
     }
     return {};
@@ -820,19 +810,10 @@ export class WidgetSyncService {
     });
   }
 
-  private static savePowerStates(prefs: preferences.Preferences, states: Record<string, boolean>): void {
+  private static savePowerStates(prefs: preferences.Preferences, states: Record<string, boolean | undefined>): void {
     prefs.putSync(QUICK_POWER_STATES_KEY, JSON.stringify(states));
     prefs.flush().catch((): void => {
     });
-  }
-
-  private static cloneBoolMap(src: Record<string, boolean>): Record<string, boolean> {
-    const copy: Record<string, boolean> = {};
-    const keys = Object.keys(src);
-    for (let i = 0; i < keys.length; i++) {
-      copy[keys[i]] = src[keys[i]];
-    }
-    return copy;
   }
 
   private static parseQuickPowerProps(raw: Object): Record<string, StoredQuickPowerProp> {
@@ -846,14 +827,14 @@ export class WidgetSyncService {
     }
   }
 
-  private static parseQuickPowerStates(raw: Object): Record<string, boolean> {
+  private static parseQuickPowerStates(raw: Object): Record<string, boolean | undefined> {
     if (typeof raw !== 'string' || raw.length === 0) {
-      return {} as Record<string, boolean>;
+      return {} as Record<string, boolean | undefined>;
     }
     try {
-      return JSON.parse(raw) as Record<string, boolean>;
+      return JSON.parse(raw) as Record<string, boolean | undefined>;
     } catch (_err) {
-      return {} as Record<string, boolean>;
+      return {} as Record<string, boolean | undefined>;
     }
   }
 

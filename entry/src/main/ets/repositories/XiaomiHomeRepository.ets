@@ -46,7 +46,7 @@ export class XiaomiHomeRepository {
         state: DataSourceState.ONLINE,
         uid: '',
         homesJson: JSON.stringify(homes),
-        devicesJson: JSON.stringify(stripDeviceTokens(devices)),
+        devicesJson: JSON.stringify(snapshotDevices(devices)),
         updatedAt: Date.now()
       };
       try {
@@ -76,7 +76,7 @@ export class XiaomiHomeRepository {
       if (parsed.devicesJson.length > 0) {
         try {
           const cachedDevices = JSON.parse(parsed.devicesJson) as Record<string, XiaomiDevice>;
-          parsed.devicesJson = JSON.stringify(stripDeviceTokens(cachedDevices));
+          parsed.devicesJson = JSON.stringify(snapshotDevices(cachedDevices));
         } catch (err) {
           parsed.devicesJson = '{}';
         }
@@ -97,11 +97,20 @@ export class XiaomiHomeRepository {
   }
 }
 
-function stripDeviceTokens(devices: Record<string, XiaomiDevice>): Record<string, XiaomiDevice> {
+export function snapshotDevices(devices: Record<string, XiaomiDevice>): Record<string, XiaomiDevice> {
   const sanitized: Record<string, XiaomiDevice> = {};
   const ids = Object.keys(devices);
   for (let i = 0; i < ids.length; i++) {
     const source = devices[ids[i]];
+    // 旧缓存可能包含米家拆出的 .sN 按键，只在同一家庭有原设备时去掉副本。
+    const suffix = /\.s\d+$/.exec(source.did);
+    if (suffix) {
+      const parent = devices[source.did.slice(0, -suffix[0].length)];
+      if (parent && parent.homeId === source.homeId) {
+        const kind = parent.urn?.split(':')[3] || parent.model?.split('.')[1];
+        if (['switch', 'wall-switch', 'switch-panel', 'control-panel', 'smart-panel', 'panel'].includes(kind)) continue;
+      }
+    }
     const copy = cloneXiaomiDevice(source);
     copy.token = '';
     copy.subDevices = {};

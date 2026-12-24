@@ -39,7 +39,7 @@ export default class EntryFormAbility extends FormExtensionAbility {
     if (formName === FORM_NAME_SCENE) {
       return formBindingData.createFormBindingData(WidgetSyncService.buildScenePayload(this.context, dimension));
     }
-    const data = WidgetSyncService.buildPayload(this.context, dimension);
+    const data = WidgetSyncService.buildPayload(this.context, dimension, formId);
     return formBindingData.createFormBindingData(data);
   }
 

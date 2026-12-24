@@ -24,11 +24,12 @@ import { FeedbackLogService } from '../services/FeedbackLogService';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import {
   CachedWidgetScene,
-  WIDGET_PINNED_DIDS_KEY,
+  widgetPinKey,
   WIDGET_PINNED_SCENES_KEY,
   WidgetSyncService
 } from '../services/WidgetSyncService';
-import { XiaomiDevice } from '../models/XiaomiHomeModels';
+import { widgetDevices, visiblePins } from '../utils/WidgetSensorUtils';
+import { XiaomiHome, XiaomiDevice } from '../models/XiaomiHomeModels';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { Haptic } from '../utils/Haptic';
 import {
@@ -55,7 +56,10 @@ struct WidgetManagePage {
 
   @State devices: XiaomiDevice[] = [];
   @State scenes: CachedWidgetScene[] = [];
-  @State pinnedDids: string[] = [];
+  @State editingCompact: boolean = true;
+  @State formIds: string[] = [];
+  @State selectedForm: string = '';
+  @State devicePins: Record<string, string[]> = {};
   @State pinnedScenes: string[] = [];
   @State nameOverrides: Record<string, string> = {};
   @State sensorSummaries: Record<string, string> = {};
@@ -71,8 +75,6 @@ struct WidgetManagePage {
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('桌面卡片与小艺指令');
-    const hidden = new Set<string>(DeviceRemovalStore.load());
-    this.pinnedDids = AppSettingsStore.getStringArray(WIDGET_PINNED_DIDS_KEY, []).filter((did: string) => !hidden.has(did));
     this.pinnedScenes = AppSettingsStore.getStringArray(WIDGET_PINNED_SCENES_KEY, []);
     this.nameOverrides = DeviceOverrideStore.loadNameOverrides();
     this.loadChoices();
@@ -84,9 +86,12 @@ struct WidgetManagePage {
     this.scenes = WidgetSyncService.loadCachedManualScenes(context);
     this.sensorSummaries = WidgetSyncService.getCachedSensorSummaries(context);
     try {
+      await WidgetSyncService.syncPublishedForms(context);
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
       const map = JSON.parse(snapshot.devicesJson || '{}') as Record<string, XiaomiDevice>;
-      const list = DeviceRemovalStore.filter(Object.values(map));
+      const homes = JSON.parse(snapshot.homesJson || '[]') as XiaomiHome[];
+      const homeId = AppSettingsStore.getString('selectedHomeId', '') || homes[0]?.homeId || '';
+      const list = widgetDevices(Object.values(map), homeId, DeviceRemovalStore.load());
       list.sort((a: XiaomiDevice, b: XiaomiDevice): number => {
         if (a.online !== b.online) {
           return a.online ? -1 : 1;
@@ -94,11 +99,31 @@ struct WidgetManagePage {
         return this.deviceName(a).localeCompare(this.deviceName(b));
       });
       this.devices = list;
+      this.selectSize(this.editingCompact);
     } catch (_err) {
       this.devices = [];
     } finally {
       this.loading = false;
     }
+  }
+
+  private selectSize(compact: boolean): void {
+    const context = this.getUIContext().getHostContext() as common.Context;
+    const ids = WidgetSyncService.deviceFormIds(context, compact);
+    const pins: Record<string, string[]> = {};
+    for (const id of ids.length ? ids : ['']) {
+      pins[id] = visiblePins(WidgetSyncService.devicePins(context, id, compact), this.devices);
+    }
+    this.devicePins = pins;
+    this.formIds = ids;
+    this.selectedForm = ids[0] ?? '';
+    this.editingCompact = compact;
+  }
+
+  private formLabel(id: string, index: number): string {
+    const names = this.devices.filter((device: XiaomiDevice) => this.devicePins[id]?.includes(device.did))
+      .map((device: XiaomiDevice) => this.deviceName(device));
+    return `卡片 ${index + 1} · ${names.join('、') || '自动推荐'}`;
   }
 
   private deviceStatusText(device: XiaomiDevice): string {
@@ -116,19 +141,26 @@ struct WidgetManagePage {
 
   private togglePinnedDevice(did: string): void {
     Haptic.soft();
-    const next = this.pinnedDids.slice();
+    const next = (this.devicePins[this.selectedForm] ?? []).slice();
     const idx = next.indexOf(did);
     if (idx >= 0) {
       next.splice(idx, 1);
-    } else {
-      if (next.length >= 2) {
-        this.showToast('设备卡片最多固定 2 台常用设备');
-        return;
-      }
+    } else if (this.editingCompact) {
+      next.splice(0, next.length, did);
+    } else if (next.length < 2) {
       next.push(did);
+    } else {
+      this.showToast('请先取消一台已选设备');
+      return;
     }
-    this.pinnedDids = next;
-    AppSettingsStore.setStringArray(WIDGET_PINNED_DIDS_KEY, next);
+    this.devicePins[this.selectedForm] = next;
+    const key = widgetPinKey(this.selectedForm, this.editingCompact);
+    if (this.editingCompact) AppSettingsStore.setString(key, next[0] ?? '');
+    else AppSettingsStore.setStringArray(key, next);
+    this.refreshDevices();
+  }
+
+  private refreshDevices(): void {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     WidgetSyncService.refreshAllWidgets(context);
     WidgetSyncService.refreshWidgetSensors(context).then(() => {
@@ -156,11 +188,15 @@ struct WidgetManagePage {
 
   private resetPinned(): void {
     Haptic.soft();
-    this.pinnedDids = [];
+    const context = this.getUIContext().getHostContext() as common.Context;
+    for (const compact of [true, false]) {
+      for (const id of WidgetSyncService.deviceFormIds(context, compact)) AppSettingsStore.delete(widgetPinKey(id, compact));
+      AppSettingsStore.delete(widgetPinKey('', compact));
+    }
+    this.selectSize(this.editingCompact);
     this.pinnedScenes = [];
-    AppSettingsStore.setStringArray(WIDGET_PINNED_DIDS_KEY, []);
     AppSettingsStore.setStringArray(WIDGET_PINNED_SCENES_KEY, []);
-    WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    this.refreshDevices();
     this.showToast('已恢复卡片自动推荐');
   }
 
@@ -223,7 +259,7 @@ struct WidgetManagePage {
                 .borderRadius(21)
                 .onClick(() => {
                   Haptic.soft();
-                  WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
+                  this.refreshDevices();
                   this.showToast('已推送刷新所有桌面卡片');
                 })
 
@@ -246,11 +282,42 @@ struct WidgetManagePage {
             }
             .width('100%')
 
-            // 设备卡片固定设备
-            this.sectionTitle(
-              `设备卡片固定设备（${this.pinnedDids.length}/2）`,
-              '未选择时自动优先展示收藏与在线可开关设备；长按桌面可添加「智居家庭概览」卡片'
-            )
+            Row({ space: 8 }) {
+              ForEach(['2×2', '2×4'], (size: string, index: number) => {
+                Button(size)
+                  .layoutWeight(1)
+                  .height(38)
+                  .backgroundColor(this.editingCompact === (index === 0) ? HwColor.primary : HwColor.accentFill)
+                  .fontColor(this.editingCompact === (index === 0) ? Color.White : HwColor.textPrimary)
+                  .onClick(() => { if (this.editingCompact !== (index === 0)) this.selectSize(index === 0); })
+              })
+            }
+            .width('100%')
+            if (!this.loading) {
+              if (!this.editingCompact) {
+                this.sectionTitle('2×4 卡片固定设备', '每张卡片最多选择两台设备，空位自动推荐收藏或在线设备。')
+              } else if (this.formIds.length > 1) {
+                this.sectionTitle('2×2 卡片显示的设备', '按桌面左上角的编号选择卡片，再勾选设备。')
+              } else if (this.formIds.length === 1) {
+                this.sectionTitle('2×2 卡片显示的设备', '选择一台设备。取消勾选后跟随第一张大卡片的首台设备。')
+              } else {
+                this.sectionTitle('2×2 卡片显示的设备', '先选一台设备，再到桌面添加 2×2「智居家庭概览」。')
+              }
+            }
+
+            if (this.formIds.length > 1) {
+              Column({ space: 6 }) {
+                ForEach(this.formIds, (id: string, index: number) => {
+                  Button(this.formLabel(id, index))
+                    .width('100%')
+                    .height(40)
+                    .fontSize(14)
+                    .backgroundColor(this.selectedForm === id ? HwColor.primary : HwColor.accentFill)
+                    .fontColor(this.selectedForm === id ? Color.White : HwColor.textPrimary)
+                    .onClick(() => { this.selectedForm = id; })
+                }, (id: string) => id + this.formLabel(id, this.formIds.indexOf(id)))
+              }
+            }
 
             if (this.loading) {
               Text('加载设备中…')
@@ -295,7 +362,8 @@ struct WidgetManagePage {
                       })
 
                     Checkbox()
-                      .select(this.pinnedDids.includes(device.did))
+                      .select(this.devicePins[this.selectedForm]?.includes(device.did) ?? false)
+                      .accessibilityText(this.deviceName(device) + (this.editingCompact ? '固定到 2×2 卡片' : '固定到 2×4 卡片'))
                       .selectedColor(HwColor.primary)
                       .onClick(() => {
                         this.togglePinnedDevice(device.did);

@@ -200,7 +200,7 @@ export function parseMIoTSpecService(raw: Record<string, Object>): MIoTSpecServi
 export function parseMIoTSpecProperty(raw: Record<string, Object>): MIoTSpecProperty {
   const propertyType = asString(raw['type']);
   const access = parseStringList(raw['access']);
-  const valueList = parseValueList(raw['value-list'] ?? raw['valueList']);
+  const valueList = parseValueList(raw['value-list'] ?? raw['valueList'], !access.includes('write'));
   const valueRange = parseValueRange(raw['value-range'] ?? raw['valueRange']);
   const format = normalizeFormat(asString(raw['format']));
   return {
@@ -307,7 +307,7 @@ function parseValueRange(value: Object | undefined): MIoTSpecValueRange | null {
   return { min: min, max: max, step: step };
 }
 
-function parseValueList(value: Object | undefined): MIoTSpecValueItem[] {
+function parseValueList(value: Object | undefined, readOnly: boolean): MIoTSpecValueItem[] {
   if (!(value instanceof Array)) {
     return [];
   }
@@ -318,10 +318,15 @@ function parseValueList(value: Object | undefined): MIoTSpecValueItem[] {
     if (itemValue === undefined) {
       continue;
     }
+    // 部分只读状态共用英文描述，中文备注能区分休眠、待机等状态。
+    const description = asString(item['description']);
+    const comment = asString(item['comment']).trim();
+    const useComment = readOnly && !/[\u4e00-\u9fff]/.test(description) &&
+      /[\u4e00-\u9fff]/.test(comment) && comment.length <= 20 && !comment.includes('\n');
     result.push({
       name: asString(item['name']),
       value: itemValue,
-      description: asString(item['description'])
+      description: useComment ? comment : description
     });
   }
   return result;

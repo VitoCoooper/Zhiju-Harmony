@@ -1486,6 +1486,11 @@ const COMMON_CONTROL_KEYS: string[] = [
 
 /** 只读属性白名单：米家明面上的常用读数 */
 const COMMON_READOUT_KEYS: string[] = [
+  'current-temperature', 'ambient-temperature', 'indoor-temperature', 'humidity', 'current-humidity',
+  'co2-density', 'pm10-density', 'formaldehyde-density', 'tvoc-density', 'illumination', 'illuminance',
+  'presence-state', 'occupancy-state', 'motion-state', 'door-state', 'contact-state', 'water-leakage',
+  'smoke-density', 'electric-current', 'power-consumption', 'total-energy',
+  'current-position', 'no-motion-duration', 'water-level-status', 'waterbox-status', 'uv-state',
   'temperature',
   'relative-humidity',
   'pm2-5-density',
@@ -1534,6 +1539,7 @@ export function isCommonProperty(service: MIoTSpecService, property: MIoTSpecPro
   if (property.writable) {
     return COMMON_CONTROL_KEYS.indexOf(key) >= 0;
   }
+  if (key === 'status' && ['vacuum', 'curtain', 'washer', 'dishwasher'].includes(serviceKeyOf(service))) return true;
   return COMMON_READOUT_KEYS.indexOf(key) >= 0 || key.includes('tds');
 }
 
@@ -1962,6 +1968,11 @@ MIOT_TEXT_DICTIONARY['occupancy state'] = '占用状态';
 MIOT_TEXT_DICTIONARY['door state'] = '门状态';
 MIOT_TEXT_DICTIONARY['window state'] = '窗状态';
 MIOT_TEXT_DICTIONARY['contact state'] = '接触状态';
+MIOT_TEXT_DICTIONARY['current position'] = '当前位置';
+MIOT_TEXT_DICTIONARY['no motion duration'] = '无人移动时长';
+MIOT_TEXT_DICTIONARY['water level status'] = '水位状态';
+MIOT_TEXT_DICTIONARY['waterbox status'] = '水箱状态';
+MIOT_TEXT_DICTIONARY['uv state'] = '紫外灯状态';
 MIOT_TEXT_DICTIONARY['open state'] = '打开状态';
 MIOT_TEXT_DICTIONARY['close state'] = '关闭状态';
 MIOT_TEXT_DICTIONARY['tilt angle'] = '倾斜角度';
