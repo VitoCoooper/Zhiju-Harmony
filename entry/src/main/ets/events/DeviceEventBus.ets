@@ -20,6 +20,7 @@
  */
 
 export type DeviceEventName =
+  | 'command_reply'
   | 'property_changed'
   | 'device_online'
   | 'device_offline'
@@ -39,6 +40,19 @@ export interface DeviceEvent {
 export type DeviceEventListener = (event: DeviceEvent) => void;
 
 export class DeviceEventBus {
+  private readonly replies = new Map<string, string>();
+
+  lastReply(did: string): string {
+    return this.replies.get(did) ?? '';
+  }
+
+  recordReply(did: string, kind: string, elapsed: number): void {
+    const route = kind === 'lan' ? '局域网' : (kind === 'mqtt' ? 'MQTT' : '云端');
+    const text = `上次控制 · ${route} · ${Math.max(0, elapsed)} ms 收到回执`;
+    this.replies.set(did, text);
+    this.publish('command_reply', did, text, kind);
+  }
+
   private readonly listeners: Map<DeviceEventName, DeviceEventListener[]> = new Map();
 
   subscribe(type: DeviceEventName, listener: DeviceEventListener): () => void {

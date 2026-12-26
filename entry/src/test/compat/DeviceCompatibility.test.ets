@@ -5,6 +5,10 @@ import { parseXiaomiDevice } from '../../main/ets/models/XiaomiHomeModels';
 import { buildServiceActions, buildServiceControls, findPrimaryPower, resolveServiceDisplayNames }
   from '../../main/ets/components/CapabilityRenderer';
 import { isEnvironmentSensorDevice, widgetSensorTargets } from '../../main/ets/utils/WidgetSensorUtils';
+import { DeviceController } from '../../main/ets/controllers/DeviceController';
+import { DeviceEventBus, DeviceEvent } from '../../main/ets/events/DeviceEventBus';
+import { DevicePropertyParam, DevicePropertyResult, SelectableDeviceTransport } from '../../main/ets/controllers/DeviceTransport';
+import { homeCards, reportedKey, selectedChannels, switchChannels, switchTarget, toggleHomeSwitch } from '../../main/ets/utils/HomeSwitch';
 import { specs } from './Specs';
 import { expected } from './Expected';
 
@@ -35,6 +39,7 @@ function checkModel(model: string): void {
   expect(spec.urn).assertEqual(raw['type']);
   expect(spec.name).assertEqual(spec.urn.split(':')[3]);
   expect(spec.services.length).assertEqual(services.length);
+  expect(switchChannels(spec).map(channel => channel.id).join(',')).assertEqual(splitModels[model] ?? '');
   const names = resolveServiceDisplayNames(spec.services);
   const controls: string[] = [];
   const actions: string[] = [];
@@ -82,6 +87,85 @@ function checkModel(model: string): void {
   expect(actual).assertEqual(expected[model]);
 }
 
+const splitModels: Record<string, string> = {
+  'chuangmi.switch.725c02': '2.1,3.1,4.1',
+  'opple.switch.00101e': '11.1,12.1,13.1',
+  'viomi.switch.nm2': '2.1,3.1',
+  'xiaomi.controller.86v1': '10.1,11.1,12.1',
+  'xiaomi.controller.oh10p': '10.1,11.1,12.1',
+  'xiaomi.controller.oh4w': '14.1,15.1,16.1',
+  'xiaomi.switch.w3': '2.1,3.1,4.1',
+  'xiaomi.switch.w3b': '2.1,3.1,4.1',
+  'yeelink.controller.v2': '2.1,3.1',
+  'yeelink.switch.sw32': '2.1,3.1,4.1',
+  'zimi.switch.dhkg05': '2.1,3.1,4.1'
+};
+
+class PanelTransport implements SelectableDeviceTransport {
+  readonly kind: string = 'panel';
+  values: Map<string, Object> = new Map();
+  writes: string[] = [];
+
+  async isAvailable(): Promise<boolean> { return true; }
+  async getProperty(did: string, siid: number, piid: number): Promise<Object> {
+    return this.values.get(`${did}:${siid}.${piid}`) ?? false;
+  }
+  async getProperties(did: string, params: DevicePropertyParam[]): Promise<DevicePropertyResult[]> {
+    throw new Error('按键回读只应读取当前通道');
+  }
+  async setProperty(did: string, siid: number, piid: number, value: Object): Promise<Object> {
+    const key = `${did}:${siid}.${piid}`;
+    this.writes.push(key);
+    this.values.set(key, value);
+    return { 'code': 0 } as Record<string, Object>;
+  }
+  async callAction(did: string, siid: number, aiid: number, inList: Object[]): Promise<Record<string, Object>> {
+    throw new Error('开关不应执行动作');
+  }
+}
+
+async function checkSplit(model: string): Promise<void> {
+  const spec = parseMIoTSpecInstance(JSON.parse(specs[model]) as Record<string, Object>);
+  const device = parseXiaomiDevice({ 'did': 'panel', 'model': model } as Record<string, Object>);
+  const channels = switchChannels(spec);
+  const ids = splitModels[model].split(',');
+  const cards = homeCards(device, channels);
+  expect(cards.length).assertEqual(ids.length);
+  expect(new Set<string>(channels.map(item => item.label)).size).assertEqual(ids.length);
+  const primary = channels[0];
+  const bus = new DeviceEventBus();
+  const reports: string[] = [];
+  bus.subscribe('property_changed', (event: DeviceEvent) => {
+    reports.push(reportedKey(event.payload as DevicePropertyResult, channels, primary) ?? '-');
+  });
+  const transport = new PanelTransport();
+  const controller = new DeviceController(transport, bus);
+  for (let i = 0; i < cards.length; i++) {
+    const target = switchTarget(cards[i], primary)!;
+    expect(await toggleHomeSwitch(controller, target, false)).assertTrue();
+    expect(transport.writes[i]).assertEqual('panel:' + ids[i]);
+    expect(reports[i]).assertEqual(cards[i].key);
+    expect(cards[i].key).assertEqual('panel#' + ids[i]);
+  }
+  const visible = selectedChannels(spec, ids.slice(1).concat(['99.99']));
+  expect(selectedChannels(spec, ids.slice().reverse()).map(item => item.id).join(',')).assertEqual(splitModels[model]);
+  const remaining = homeCards(device, visible);
+  expect(remaining.length).assertEqual(ids.length - 1);
+  expect(reportedKey(switchTarget(cards[0], primary)!, visible, primary) === undefined).assertTrue();
+  expect(await toggleHomeSwitch(controller, switchTarget(remaining[0], primary)!, true)).assertFalse();
+  expect(transport.writes.length).assertEqual(ids.length + 1);
+  expect(transport.writes[ids.length]).assertEqual('panel:' + ids[1]);
+  for (let i = 0; i < ids.length; i++) {
+    expect(transport.values.get('panel:' + ids[i])).assertEqual(i !== 1);
+  }
+  const pending = homeCards(device, []);
+  expect(switchTarget(pending[0], primary) === undefined).assertTrue();
+  const merged = homeCards(device);
+  expect(merged.length).assertEqual(1);
+  expect(merged[0].key).assertEqual('panel');
+  expect(switchTarget(merged[0], primary)!.siid).assertEqual(primary.siid);
+}
+
 export default function deviceCompatibility() {
   describe('MIoTCompatibility', () => {
     it('modelCoverage', 0, () => {
@@ -94,6 +178,11 @@ export default function deviceCompatibility() {
       }
       expect(categories.size >= 60).assertTrue();
     });
+    for (const model of Object.keys(splitModels)) {
+      it('split_' + model.replace(/\./g, '_'), 0, async () => {
+        await checkSplit(model);
+      });
+    }
     for (const model of Object.keys(specs)) {
       it(model.replace(/\./g, '_'), 0, () => {
         checkModel(model);

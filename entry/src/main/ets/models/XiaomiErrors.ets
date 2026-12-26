@@ -100,15 +100,24 @@ export class XiaomiStorageError extends XiaomiError {
   }
 }
 
-export function userMessage(err: Error, fallback: string): string {
+export function userMessage(err: Error | XiaomiError, fallback: string): string {
+  const status = err instanceof XiaomiError ? err.status : 0;
+  const message = err instanceof Error ? err.message : '';
+  if (status === 401 || (err instanceof XiaomiError && err.code === XiaomiErrorCode.AUTH_TOKEN_EXPIRED) ||
+    /invalid token|token expired/i.test(message)) {
+    return '登录已失效，请重新扫码登录';
+  }
+  if (status === 403 || /permission denied|forbidden|权限不足|无权操作/i.test(message)) {
+    return '权限不足，请检查米家中的设备共享和控制权限';
+  }
+  if (err instanceof XiaomiDeviceOfflineError) {
+    return '设备离线，请检查电源和网络后下拉刷新';
+  }
+  if (status === 408 || status === 504 || /timed? ?out|超时|HTTP 504/i.test(message)) {
+    return '请求超时，请检查网络并刷新状态，避免重复操作';
+  }
   if (err instanceof XiaomiNetworkError || err instanceof LanConnectionError) {
     return '网络连接失败，请检查网络后重试';
   }
-  if (err instanceof XiaomiTokenExpiredError || (err instanceof XiaomiError && err.status === 401)) {
-    return '登录已过期，请重新扫码登录';
-  }
-  if (err instanceof XiaomiDeviceOfflineError) {
-    return '设备离线，请检查电源和网络';
-  }
-  return err instanceof Error && /[\u4e00-\u9fff]/.test(err.message) ? err.message : fallback;
+  return /[\u4e00-\u9fff]/.test(message) ? message : fallback;
 }

@@ -41,7 +41,12 @@ import {
 import { XiaomiMqttClient, MqttConnectionState } from '../main/ets/mqtt/MqttClient';
 import { LanDeviceTransport } from '../main/ets/lan/LanDeviceTransport';
 import { LanDeviceSession } from '../main/ets/models/LanDeviceSession';
-import { LanConnectionError } from '../main/ets/models/XiaomiErrors';
+import { filterRooms, roomSummary, RoomDeviceEntry } from '../main/ets/utils/RoomSummary';
+import { UserRoom } from '../main/ets/storage/RoomStore';
+import { FeedbackLogService } from '../main/ets/services/FeedbackLogService';
+import { verifySessionExpired } from '../main/ets/services/XiaomiDataService';
+import { userMessage, XiaomiError, XiaomiCloudError, XiaomiNetworkError, XiaomiTokenExpiredError, XiaomiDeviceOfflineError,
+  LanConnectionError } from '../main/ets/models/XiaomiErrors';
 import { mijiaParamsToForm, rc4 } from '../main/ets/utils/MijiaCrypto';
 import { bytesToHex, stringToBytes } from '../main/ets/utils/CryptoUtils';
 import { parseMijiaUri } from '../main/ets/services/XiaoyiActionService';
@@ -105,6 +110,14 @@ interface RawProperty {
 
 interface TestPayload {
   value: boolean;
+}
+
+class SessionFixture extends MijiaApiClient {
+  failure: XiaomiError | null = null;
+  async request(uri: string, data: Object): Promise<Record<string, Object>> {
+    if (this.failure) throw this.failure;
+    return JSON.parse('{"homelist":[]}') as Record<string, Object>;
+  }
 }
 
 class PanelFixture extends MijiaApiClient {
@@ -174,6 +187,10 @@ class WorkingTransport implements SelectableDeviceTransport {
     this.actionCalls++;
     return undefined;
   }
+}
+
+class LocalTransport extends WorkingTransport {
+  readonly kind: string = 'lan';
 }
 
 class DelayedSwitchTransport extends WorkingTransport {
@@ -586,6 +603,67 @@ export default function localUnitTest() {
       expect(translateMiotText('fanLevel')).assertEqual(translateMiotText('fan-level'));
       expect(translateMiotText('Level3')).assertEqual('3 挡');
       expect(translateMiotUnit('kelvin')).assertEqual('K');
+    });
+
+    it('roomSearchAndUniqueCounts', 0, () => {
+      const rooms: UserRoom[] = [
+        { id: '1', name: '客厅', homeId: 'a', homeName: '新家', floor: '2', dids: ['a', 'hidden'] },
+        { id: '2', name: '书房', homeId: 'a', homeName: '新家', floor: '', dids: ['a', 'b'] }
+      ];
+      const devices: RoomDeviceEntry[] = [
+        { did: 'a', model: '', name: '台灯', homeId: 'a', online: true, location: '' },
+        { did: 'b', model: '', name: 'M100', homeId: 'a', online: false, location: '' }
+      ];
+      expect(filterRooms(rooms, devices, ' m100 ')[0].id).assertEqual('2');
+      expect(filterRooms(rooms, devices, '2楼')[0].id).assertEqual('1');
+      expect(filterRooms(rooms, devices, '厨房').length).assertEqual(0);
+      expect(roomSummary(filterRooms(rooms, devices, '新家'), devices)).assertEqual('2 个房间 · 2 台设备 · 1 台在线');
+    });
+
+    it('controlReplyUsesSuccessfulTransportOnly', 0, async () => {
+      const bus = new DeviceEventBus();
+      const controller = new DeviceController(new FailingTransport(), bus, new LocalTransport());
+      await controller.setProperty('a', 2, 1, true);
+      expect(bus.lastReply('a').includes('局域网')).assertTrue();
+      expect(bus.lastReply('a').includes('ms')).assertTrue();
+      expect(bus.lastReply('b')).assertEqual('');
+      const cloud = new DeviceController(new WorkingTransport(), bus);
+      try { await cloud.callAction('b', 2, 1, []); } catch (_err) {}
+      expect(bus.lastReply('b')).assertEqual('');
+      await cloud.setProperty('b', 2, 1, false);
+      expect(bus.lastReply('b').includes('云端')).assertTrue();
+    });
+
+    it('loginRequiresConfirmedExpiry', 0, async () => {
+      const auth: MijiaAuthData = {
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      };
+      const client = new SessionFixture(auth);
+      expect(await verifySessionExpired(client)).assertFalse();
+      client.failure = new XiaomiNetworkError('timeout');
+      expect(await verifySessionExpired(client)).assertFalse();
+      client.failure = new XiaomiCloudError('forbidden', 403);
+      expect(await verifySessionExpired(client)).assertFalse();
+      client.failure = new XiaomiTokenExpiredError();
+      expect(await verifySessionExpired(client)).assertTrue();
+    });
+
+    it('controlErrorRecoveryHints', 0, () => {
+      expect(userMessage(new XiaomiNetworkError('timed out'), '').includes('超时')).assertTrue();
+      expect(userMessage(new XiaomiCloudError('denied', 403), '').includes('共享')).assertTrue();
+      expect(userMessage(new XiaomiDeviceOfflineError('sample'), '').includes('电源')).assertTrue();
+      expect(userMessage(new XiaomiTokenExpiredError(), '').includes('扫码')).assertTrue();
+    });
+
+    it('feedbackMasksIdentifiersAndOldHttpBodies', 0, () => {
+      const safe = FeedbackLogService.redactText('did=blt.abc siid=2 {"deviceId":"widgetA","uid":12345} ' +
+        'mac=AA:BB:CC:DD:EE:FF alice@example.org 192.168.0.1 zhiju://device?did=lamp');
+      for (const secret of ['blt.abc', 'widgetA', '12345', 'AA:BB', 'alice', '192.168', 'lamp']) {
+        expect(safe.includes(secret)).assertFalse();
+      }
+      expect(safe.includes('siid=2')).assertTrue();
+      expect(FeedbackLogService.redactText('[HTTP] GET status=200 body=hidden').includes('hidden')).assertFalse();
     });
 
     it('switchWaitsForReportWithoutRepeatingCommand', 0, async () => {

@@ -66,15 +66,8 @@ export class XiaomiHttpClient {
     form?: string
   ): Promise<XiaomiHttpResponse> {
     const request = http.createHttp();
-    const safeUrl = FeedbackLogService.redactText(url);
-    let requestBodyText = '';
-    if (form !== undefined) {
-      requestBodyText = form;
-    } else if (body !== undefined) {
-      requestBodyText = JSON.stringify(body);
-    }
-    FeedbackLogService.recordOperation('HTTP',
-      `请求开始 ${method} ${safeUrl}${requestBodyText.length > 0 ? ` body=${requestBodyText}` : ''}`);
+    const safeUrl = url.split('?')[0];
+    FeedbackLogService.recordOperation('HTTP', `请求开始 ${method} ${safeUrl}`);
     try {
       const requestOptions: http.HttpRequestOptions = {
         method: method === 'POST' ? http.RequestMethod.POST : http.RequestMethod.GET,
@@ -96,7 +89,7 @@ export class XiaomiHttpClient {
         ? response.result as string
         : JSON.stringify(response.result);
       FeedbackLogService.recordOperation('HTTP',
-        `请求完成 ${method} ${safeUrl} status=${Number(response.responseCode)} body=${FeedbackLogService.redactText(result)}`);
+        `请求完成 ${method} ${safeUrl} status=${Number(response.responseCode)}`);
       const headers: Record<string, string> = {};
       const rawHeader = response.header as Object;
       if (rawHeader !== undefined && rawHeader !== null) {

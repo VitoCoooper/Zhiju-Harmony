@@ -37,9 +37,6 @@ export interface DevicePropertyParam {
   piid: number;
 }
 
-export interface DevicePropertyResult {
-  did: string;
-  siid: number;
-  piid: number;
+export interface DevicePropertyResult extends DevicePropertyParam {
   value: Object | undefined;
 }

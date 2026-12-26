@@ -105,10 +105,14 @@ export class DeviceController {
     value: Object
   ): Promise<Object | undefined> {
     FeedbackLogService.recordOperation('DEVICE', `设置属性 did=${did} siid=${siid} piid=${piid}`);
+    const start = Date.now();
+    let route = '';
     const result = await this.runWithFallback<Object | undefined>(async (transport: SelectableDeviceTransport) => {
+      route = transport.kind;
       return transport.setProperty(did, siid, piid, value);
     });
     checkDeviceReply(result);
+    this.eventBus.recordReply(did, route, Date.now() - start);
     FeedbackLogService.recordOperation('DEVICE',
       `设置属性结果 did=${did} siid=${siid} piid=${piid} result=${result === undefined ? 'undefined' : JSON.stringify(result)}`);
     return result;
@@ -146,10 +150,14 @@ export class DeviceController {
     inList: Object[]
   ): Promise<Record<string, Object> | undefined> {
     FeedbackLogService.recordOperation('DEVICE', `调用动作 did=${did} siid=${siid} aiid=${aiid}`);
+    const start = Date.now();
+    let route = '';
     const result = await this.runWithFallback<Record<string, Object> | undefined>(async (transport: SelectableDeviceTransport) => {
+      route = transport.kind;
       return transport.callAction(did, siid, aiid, inList);
     }, false);
     checkDeviceReply(result);
+    this.eventBus.recordReply(did, route, Date.now() - start);
     FeedbackLogService.recordOperation('DEVICE',
       `调用动作结果 did=${did} siid=${siid} aiid=${aiid} result=${result === undefined ? 'undefined' : JSON.stringify(result)}`);
     return result;

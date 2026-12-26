@@ -119,6 +119,22 @@ struct WidgetCard {
     })
   }
 
+  @Builder
+  sensorTile(did: string, name: string, reading: string) {
+    Column({ space: 4 }) {
+      Text(name)
+        .fontSize(12).fontColor('#405770').maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text(reading)
+        .maxFontSize(22).minFontSize(12).maxLines(2)
+        .fontWeight(FontWeight.Bold).fontColor('#10385B').layoutWeight(1)
+    }
+    .alignItems(HorizontalAlign.Start)
+    .height('100%').layoutWeight(1).padding(10).borderRadius(14)
+    .backgroundColor('#F0FFFFFF')
+    .onClick(() => { this.openApp(did); })
+  }
+
   build() {
     Column({ space: this.isCompact ? 8 : 10 }) {
       Row({ space: 6 }) {
@@ -150,7 +166,12 @@ struct WidgetCard {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      if (this.isCompact && !this.dev1CanToggle && this.dev1HasSensor) {
+      if (!this.isCompact && this.dev1HasSensor && this.dev2HasSensor && !this.dev1CanToggle && !this.dev2CanToggle) {
+        Row({ space: 8 }) {
+          this.sensorTile(this.dev1Did, this.dev1Name, this.dev1Sub)
+          this.sensorTile(this.dev2Did, this.dev2Name, this.dev2Sub)
+        }.width('100%').layoutWeight(1)
+      } else if (this.isCompact && !this.dev1CanToggle && this.dev1HasSensor) {
         Column({ space: 2 }) {
           Text(this.dev1Name)
             .fontSize(12)

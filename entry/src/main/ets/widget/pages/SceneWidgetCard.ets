@@ -116,7 +116,18 @@ struct SceneWidgetCard {
         this.openSmartTab();
       })
 
-      if (this.isCompact) {
+      if (this.isCompact && this.s1Id.length > 0 && !this.s2Id.length) {
+        Column({ space: 6 }) {
+          Image(this.s1Name.includes('晚安') || this.s1Name.includes('睡眠')
+            ? $r('app.media.ic_scene_night') : $r('app.media.ic_scene_bolt'))
+            .width(26).height(26).objectFit(ImageFit.Contain)
+          Text(this.s1Name).fontSize(15).fontWeight(FontWeight.Medium)
+            .fontColor('#181C24').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .justifyContent(FlexAlign.Center).width('100%').layoutWeight(1)
+        .backgroundColor('#F0FFFFFF').borderRadius(14).padding(8)
+        .onClick(() => { this.triggerScene(this.s1Id, this.s1HomeId, this.s1Name); })
+      } else if (this.isCompact) {
         Column({ space: 8 }) {
           Row() {
             this.sceneButton(this.s1Id, this.s1HomeId, this.s1Name)

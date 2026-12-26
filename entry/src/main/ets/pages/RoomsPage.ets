@@ -19,6 +19,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { deviceSymbol } from '../utils/DeviceSymbol';
+import { DeviceOverrideStore } from '../storage/DeviceOverrideStore';
+import { DeviceRemovalStore } from '../storage/DeviceRemovalStore';
 import { userMessage } from '../models/XiaomiErrors';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { common } from '@kit.AbilityKit';
@@ -37,15 +40,8 @@ import { AppBackground } from '../components/AppBackground';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { XiaomiDevice, XiaomiHome, XiaomiRoom } from '../models/XiaomiHomeModels';
+import { filterRooms, roomSummary, RoomDeviceEntry } from '../utils/RoomSummary';
 import { RoomStore, UserRoom } from '../storage/RoomStore';
-
-interface RoomDeviceEntry {
-  did: string;
-  name: string;
-  online: boolean;
-  location: string;
-  homeId: string;
-}
 
 interface HomeOption {
   id: string;
@@ -85,6 +81,7 @@ struct RoomsPage {
   @StorageProp('currentWidthBreakpoint') @Watch('onBreakpointChange')
   widthBp: WidthBreakpoint = WidthBreakpoint.WIDTH_SM;
   @State isWideScreen: boolean = false;
+  @State searchKeyword: string = '';
   @State rooms: UserRoom[] = [];
   @State homes: XiaomiHome[] = [];
   @State devices: RoomDeviceEntry[] = [];
@@ -128,12 +125,16 @@ struct RoomsPage {
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
       const deviceMap = JSON.parse(snapshot.devicesJson) as Record<string, XiaomiDevice>;
       const entries: RoomDeviceEntry[] = [];
+      const hidden = new Set<string>(DeviceRemovalStore.load());
+      const names = DeviceOverrideStore.loadNameOverrides();
       const dids = Object.keys(deviceMap);
       for (let i = 0; i < dids.length; i++) {
         const device = deviceMap[dids[i]];
+        if (hidden.has(device.did)) continue;
         entries.push({
+          model: device.model,
           did: device.did,
-          name: device.name,
+          name: names[device.did] || device.name,
           online: device.online,
           location: this.deviceLocation(device),
           homeId: device.homeId
@@ -247,10 +248,13 @@ struct RoomsPage {
   }
 
   roomDeviceCountText(room: UserRoom): string {
-    if (room.homeName.length > 0) {
-      return `${room.homeName} · ${room.dids.length} 台设备`;
-    }
-    return `${room.dids.length} 台设备`;
+    const devices = this.roomDevices(room);
+    const online = devices.filter(device => device.online).length;
+    return (room.homeName ? room.homeName + ' · ' : '') + `${devices.length} 台设备 · ${online} 台在线`;
+  }
+
+  private matchingRooms(): UserRoom[] {
+    return filterRooms(this.rooms, this.devices, this.searchKeyword);
   }
 
   findDevice(did: string): RoomDeviceEntry | null {
@@ -498,6 +502,7 @@ struct RoomsPage {
   @Builder
   roomCard(room: UserRoom) {
     Row({ space: 12 }) {
+      SymbolGlyph($r('sys.symbol.house')).fontSize(26).fontColor([HwColor.primary]).width(40)
       Column({ space: 4 }) {
         Text(this.latestRoomTitle(room.id))
           .fontFamily(this.appFontFamily(this.latestRoomTitle(room.id)))
@@ -539,6 +544,8 @@ struct RoomsPage {
   @Builder
   roomDeviceRow(device: RoomDeviceEntry) {
     Row({ space: 12 }) {
+      Image(deviceSymbol(device.model, device.name))
+        .width(40).height(40).objectFit(ImageFit.Contain).opacity(device.online ? 1 : 0.45)
       Column({ space: 2 }) {
         Text(device.name)
           .fontFamily(this.appFontFamily(device.name))
@@ -677,6 +684,8 @@ struct RoomsPage {
   @Builder
   addDeviceRow(device: RoomDeviceEntry) {
     Row({ space: 12 }) {
+      Image(deviceSymbol(device.model, device.name))
+        .width(40).height(40).objectFit(ImageFit.Contain).opacity(device.online ? 1 : 0.45)
       Column({ space: 2 }) {
         Text(device.name)
           .fontFamily(this.appFontFamily(device.name))
@@ -961,7 +970,19 @@ struct RoomsPage {
                   .fontColor(HwColor.textSecondary)
                   .padding({ top: 24, bottom: 24 })
               }
-              ForEach(this.rooms, (room: UserRoom) => {
+              if (this.rooms.length > 0) {
+                Search({ value: this.searchKeyword, placeholder: '搜索房间、楼层、家庭或设备' })
+                  .id('roomSearch')
+                  .keyboardShortcut('F', [ModifierKey.CTRL], () => {
+                    this.getUIContext().getFocusController().requestFocus('roomSearch');
+                  })
+                  .onChange((value: string) => { this.searchKeyword = value; })
+                Text(roomSummary(this.matchingRooms(), this.devices)).width('100%').fontSize(14).fontColor(HwColor.textSecondary)
+                if (this.matchingRooms().length === 0) {
+                  Text('没有匹配的房间').fontSize(14).fontColor(HwColor.textSecondary)
+                }
+              }
+              ForEach(this.matchingRooms(), (room: UserRoom) => {
                 this.roomCard(room)
               }, (room: UserRoom) => room.id)
               if (this.rooms.length === 0) {

@@ -42,6 +42,15 @@ import { LanDeviceTransport } from '../lan/LanDeviceTransport';
 import { LanDeviceSession } from '../models/LanDeviceSession';
 import { WidgetSyncService } from './WidgetSyncService';
 
+export async function verifySessionExpired(client: MijiaApiClient): Promise<boolean> {
+  try {
+    await client.getHomes();
+    return false;
+  } catch (err) {
+    return err instanceof XiaomiAuthError && err.code === XiaomiErrorCode.AUTH_TOKEN_EXPIRED;
+  }
+}
+
 export class XiaomiDataService {
   private mijiaAuth: MijiaAuthData | null = null;
   private mijiaClient: MijiaApiClient | null = null;
@@ -61,6 +70,14 @@ export class XiaomiDataService {
     }
     this.mijiaAuth = stored;
     this.mijiaClient = new MijiaApiClient(stored);
+  }
+
+  // 单个接口拒绝访问时，用家庭列表核对当前会话，不因断网或共享权限变化清除登录。
+  async sessionExpired(): Promise<boolean> {
+    const client = this.mijiaClient;
+    if (!client) return this.mijiaAuth === null;
+    const expired = await verifySessionExpired(client);
+    return expired && this.mijiaClient === client;
   }
 
   async setMijiaAuth(auth: MijiaAuthData): Promise<void> {
@@ -88,7 +105,16 @@ export class XiaomiDataService {
   }
 
   async isAuthenticated(): Promise<boolean> {
-    return (await this.getMijiaAuth()) !== null;
+    if (this.mijiaAuth !== null) return true;
+    // 解锁后首次读取凭据可能暂时失败，只重试本地读取。
+    try {
+      await this.ensureReady();
+    } catch (err) {
+      if (err instanceof XiaomiAuthError) return false;
+      await new Promise<void>(resolve => { setTimeout(resolve, 350); });
+      await this.ensureReady();
+    }
+    return true;
   }
 
   async getHomes(): Promise<XiaomiHome[]> {

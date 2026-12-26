@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { splitSetting, switchChannels, SwitchChannel } from '../utils/HomeSwitch';
 import { userMessage } from '../models/XiaomiErrors';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HdsNavDestination } from '@kit.UIDesignKit';
@@ -148,6 +149,9 @@ export struct DeviceDetailPage {
   @StorageProp('temperatureFahrenheit') temperatureFahrenheit: boolean = false;
   @State controls: PropertyControlDescriptor[] = [];
   @State extendedControls: PropertyControlDescriptor[] = [];
+  @State homeChannels: SwitchChannel[] = [];
+  @State visibleKeys: string[] = [];
+  @StorageLink('homeSwitchVersion') homeSwitchVersion: number = 0;
   @State showExtended: boolean = false;
   // 明面分区：电源（整排）/ 模式类选择（整排）/ 小控件（1×1）/ 只读读数（合并大卡）
   @State powerControlList: PropertyControlDescriptor[] = [];
@@ -176,6 +180,8 @@ export struct DeviceDetailPage {
   private unsubscribeProperty?: () => void;
   @State writingProperties: string[] = [];
   @State loading: boolean = true;
+  @State lastReply: string = '';
+  private unsubscribeReply?: () => void;
   @State refreshing: boolean = false;
   @State refreshInFlight: boolean = false;
   @State activeTab: string = 'status';
@@ -329,6 +335,11 @@ export struct DeviceDetailPage {
   aboutToAppear(): void {
     this.isPageAlive = true;
     FeedbackLogService.setCurrentPage('设备详情页');
+    const bus = xiaomiDataService.getEventBus();
+    this.lastReply = bus.lastReply(this.did);
+    this.unsubscribeReply = bus.subscribe('command_reply', (event: DeviceEvent) => {
+      if (event.did === this.did) this.lastReply = bus.lastReply(this.did);
+    });
     this.unsubscribeProperty = xiaomiDataService.getEventBus().subscribe('property_changed', (event: DeviceEvent) => {
       if (!this.isPageAlive || event.did !== this.did) {
         return;
@@ -350,6 +361,7 @@ export struct DeviceDetailPage {
   aboutToDisappear(): void {
     this.isPageAlive = false;
     this.clearPostWriteRefreshTimer();
+    this.unsubscribeReply?.();
     this.unsubscribeProperty?.();
     this.unsubscribeProperty = undefined;
     HarmonyShareService.setPayload(null);
@@ -444,16 +456,21 @@ export struct DeviceDetailPage {
       this.deviceName = DeviceOverrideStore.getDisplayName(device.did, device.name);
       this.offline = !device.online;
       FeedbackLogService.recordOperation('PAGE',
-        `设备详情: ${device.name} did=${device.did} model=${device.model} 在线=${device.online ? '是' : '否'}`);
+        `设备详情: did=${device.did} model=${device.model} 在线=${device.online ? '是' : '否'}`);
       if (device.online) {
         // 磁盘缓存优先：网络抖动不再导致详情页整页空白
         const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
         const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+        this.homeChannels = switchChannels(spec);
+        const selected = AppSettingsStore.getStringArray(splitSetting(device.did), []);
+        this.visibleKeys = this.homeChannels.map(channel => channel.id).filter(id => selected.includes(id));
         this.logSpecSummary(device, spec);
         this.splitControls(this.buildControls(spec));
         this.detailKind = spec.urn.includes(':device:fish-tank:') || device.urn.includes(':device:fish-tank:') ||
           device.model.includes('.fishbowl.') ? 'tank' :
           (spec.urn.includes(':device:light:') || device.model.includes('.light.') ? 'light' : '');
+        if (this.homeChannels.length) this.detailKind = 'panel';
+        if (spec.name === 'fan' || spec.name === 'air-purifier') this.detailKind = spec.name;
         this.deviceControlSections = this.buildDeviceSections(spec, this.controls);
         this.extendedDeviceSections = this.buildDeviceSections(spec, this.extendedControls);
         this.actions = this.buildActions(spec);
@@ -534,9 +551,16 @@ export struct DeviceDetailPage {
         result.push(controls[j]);
       }
     }
-    // 多主电源收敛：只保留第一个电源圆钮并置顶，其余降级为普通开关；
-    // 重名标签消歧：仍完全同名的控制追加 ·2/·3 序号
+    // 多键面板没有总开关，所有按键都放在独立按键区。
     markPrimaryPower(result);
+    for (const channel of this.homeChannels) {
+      const control = result.find(item => item.siid === channel.siid && item.piid === channel.piid);
+      if (control) {
+        control.isPower = false;
+        control.isCommon = true;
+        control.label = channel.label;
+      }
+    }
     if (this.device?.model === 'hfjh.fishbowl.m100') {
       for (const control of result) {
         const key = control.siid + '.' + control.piid;
@@ -585,7 +609,7 @@ export struct DeviceDetailPage {
     this.extendedControls = extended;
     this.showExtended = false;
     // 除智能插座/排插外，消歧产生的「开关·N」重复开关收纳进折叠区
-    if (!this.isPlugDevice()) {
+    if (!this.isPlugDevice() && !this.homeChannels.length) {
       for (let i = layout.length - 1; i >= 0; i--) {
         if (/·\d+$/.test(layout[i].label)) {
           extended.push(layout[i]);
@@ -795,7 +819,7 @@ export struct DeviceDetailPage {
 
   async setValue(control: PropertyControlDescriptor, value: Object): Promise<boolean> {
     if (this.controller === null || this.offline) {
-      this.errorMessage = '设备离线';
+      this.errorMessage = '设备离线，请检查电源和网络后下拉刷新';
       return false;
     }
     const key = `${control.siid}.${control.piid}`;
@@ -810,7 +834,8 @@ export struct DeviceDetailPage {
     const previous: Object | undefined = this.getValue(control);
     this.writingProperties = this.writingProperties.concat([key]);
     const staged = this.tankDrafts.some((item: PropertyValueState) => item.key === key);
-    if (!staged) this.updateValueState(key, value);
+    const confirmedSwitch = control.readable && control.type === CapabilityControlType.TOGGLE;
+    if (!staged && !confirmedSwitch) this.updateValueState(key, value);
     let writeSucceeded = false;
     try {
       if (staged) {
@@ -826,11 +851,11 @@ export struct DeviceDetailPage {
           return false;
         }
       }
-      if (control.readable && control.type === CapabilityControlType.TOGGLE && typeof value === 'boolean') {
+      if (confirmedSwitch && typeof value === 'boolean') {
         const actual = await this.controller.setReadableSwitch(this.did, control.siid, control.piid, value);
+        this.updateValueState(key, actual);
         if (actual !== value) {
           this.recentWrites.delete(key);
-          this.updateValueState(key, actual);
           this.errorMessage = '开关状态未确认，请稍后下拉刷新';
           return false;
         }
@@ -879,7 +904,7 @@ export struct DeviceDetailPage {
 
   async callAction(action: ActionControlDescriptor): Promise<void> {
     if (this.controller === null || this.offline) {
-      this.errorMessage = '设备离线';
+      this.errorMessage = '设备离线，请检查电源和网络后下拉刷新';
       return;
     }
     if (this.actionLoadingKey) {
@@ -1542,7 +1567,7 @@ export struct DeviceDetailPage {
     }
     this.showManageSheet = false;
     FeedbackLogService.recordOperation('UI',
-      `管理设备 did=${device.did} 改名=${trimmed} 换房=${roomChanged ? '是' : '否'}`);
+      `管理设备 did=${device.did} 已修改名称=${trimmed !== device.name} 换房=${roomChanged ? '是' : '否'}`);
     this.getUIContext().getPromptAction().showToast({ message: '已保存设备管理' });
   }
 
@@ -1878,6 +1903,12 @@ export struct DeviceDetailPage {
     }
     const names = resolveServiceDisplayNames(spec.services);
     const sections: DeviceControlSection[] = [];
+    if (this.detailKind === 'panel') {
+      const buttons = controls.filter(control =>
+        this.homeChannels.some(channel => control.siid === channel.siid && control.piid === channel.piid));
+      if (buttons.length) sections.push({ id: -1, title: '独立按键', controls: buttons });
+      controls = controls.filter(control => !buttons.includes(control));
+    }
     const tank = this.device?.model === 'hfjh.fishbowl.m100';
     for (const service of spec.services) {
       if (tank && [10, 11, 12].includes(service.iid)) continue;
@@ -1885,9 +1916,20 @@ export struct DeviceDetailPage {
         control.siid === service.iid && !control.isPower &&
         !(tank && ['4.1', '2.4'].includes(control.siid + '.' + control.piid)));
       if (serviceControls.length > 0) {
-        const title = names.get(service.iid) ?? translateMiotText(service.description.trim() || service.name);
+        let title = names.get(service.iid) ?? translateMiotText(service.description.trim() || service.name);
+        if (this.detailKind === 'fan' || this.detailKind === 'air-purifier') {
+          if (service.name === 'fan' || service.name === 'fan-control') title = '风速与送风';
+          if (service.name === 'air-purifier') title = '净化模式与风速';
+          if (service.name === 'environment') title = '室内空气';
+          if (service.name === 'filter') title = names.get(service.iid) ?? '滤芯状态';
+        }
         sections.push({ id: service.iid, title: tank ? (tankSectionNames[String(service.iid)] ?? title) : title, controls: serviceControls });
       }
+    }
+    if (this.detailKind === 'fan' || this.detailKind === 'air-purifier') {
+      const order = this.detailKind === 'fan' ? ['风速与送风', '室内空气'] : ['室内空气', '净化模式与风速', '风速与送风', '滤芯状态'];
+      sections.sort((a, b) => (order.includes(a.title) ? order.indexOf(a.title) : order.length) -
+        (order.includes(b.title) ? order.indexOf(b.title) : order.length));
     }
     if (tank) {
       const order = [2, 15, 7, 8, 9, 6, 5, 4, 14, 13, 16, 17];
@@ -3972,7 +4014,7 @@ export struct DeviceDetailPage {
             .width(7)
             .height(7)
             .fill(this.powerState(control) ? '#10B981' : (this.isDarkMode ? '#64748B' : '#94A3B8'))
-          Text(this.writingProperties.includes(`${control.siid}.${control.piid}`) ? '正在设置…' :
+          Text(this.writingProperties.includes(`${control.siid}.${control.piid}`) ? '同步中' :
             (this.powerState(control) ? '已开启' : '已关闭'))
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
@@ -4063,6 +4105,52 @@ export struct DeviceDetailPage {
     })
     .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
     .clip(true)
+  }
+
+  private saveHomeKeys(keys: string[]): void {
+    AppSettingsStore.setStringArray(splitSetting(this.did), keys);
+    this.visibleKeys = keys;
+    this.homeSwitchVersion++;
+  }
+
+  @Builder
+  homeSwitchSettings() {
+    Column({ space: 10 }) {
+      Row() {
+        Text('首页按键拆分')
+          .fontFamily(this.appFontFamily('首页按键拆分'))
+          .fontSize(16).fontColor(HwColor.textPrimary).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.visibleKeys.length > 0 })
+          .accessibilityText('首页按键拆分')
+          .onChange((enabled: boolean) => {
+            this.saveHomeKeys(enabled ? this.homeChannels.map(channel => channel.id) : []);
+          })
+      }.width('100%')
+      if (this.visibleKeys.length > 0) {
+        Text('选择要在首页显示的按键，至少保留一个。')
+          .fontSize(13).fontColor(HwColor.textSecondary).width('100%')
+        ForEach(this.homeChannels, (channel: SwitchChannel) => {
+          Row() {
+            Text(channel.label).fontSize(15).fontColor(HwColor.textPrimary).layoutWeight(1)
+            Checkbox()
+              .select(this.visibleKeys.includes(channel.id))
+              .enabled(this.visibleKeys.length > 1 || !this.visibleKeys.includes(channel.id))
+              .accessibilityText('首页显示' + channel.label)
+              .onChange((checked: boolean) => {
+                if (checked === this.visibleKeys.includes(channel.id)) return;
+                const next = checked ? this.visibleKeys.concat([channel.id]) :
+                  this.visibleKeys.filter(id => id !== channel.id);
+                if (next.length) this.saveHomeKeys(next);
+              })
+          }.width('100%')
+        }, (channel: SwitchChannel) => channel.id)
+      }
+    }
+    .width('100%')
+    .padding(HwSpace.md)
+    .borderRadius(HwRadius.card)
+    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
   }
 
   // 「更多功能」折叠入口：样式对齐页面既有 MijiaOverviewCard 卡片，
@@ -4428,6 +4516,14 @@ export struct DeviceDetailPage {
             }
 
             if (!this.loading && !this.offline && this.controller !== null) {
+              if (this.writingProperties.length || this.actionLoadingKey.length) {
+                Row({ space: 8 }) {
+                  LoadingProgress().width(16).height(16).color(HwColor.primary)
+                  Text('同步中').fontSize(13).fontColor(HwColor.primary)
+                }.width('100%')
+              } else if (this.lastReply) {
+                Text(this.lastReply).fontSize(13).fontColor(HwColor.textSecondary).width('100%')
+              }
               if (this.isCameraDevice()) {
                 this.cameraNoticeBanner()
               }
@@ -4474,10 +4570,10 @@ export struct DeviceDetailPage {
                 ForEach(this.nonLightTankSections(), (section: DeviceControlSection) => {
                   this.deviceSection(section)
                 }, (section: DeviceControlSection) => `tnk_${section.id}`)
-              } else if (this.activeTab === 'status' && this.detailKind === 'light') {
+              } else if (this.activeTab === 'status' && this.detailKind.length > 0) {
                 ForEach(this.deviceControlSections, (section: DeviceControlSection) => {
                   this.deviceSection(section)
-                }, (section: DeviceControlSection) => `lgt_${section.id}`)
+                }, (section: DeviceControlSection) => `section_${section.id}`)
               }
 
               if (this.activeTab === 'status' && this.detailKind.length === 0 && this.selectControlList.length > 0) {
@@ -4612,6 +4708,10 @@ export struct DeviceDetailPage {
                   this.tankFeedingCard()
                 }
                 this.tankSupplies()
+              }
+
+              if (this.activeTab === 'status' && this.homeChannels.length > 1) {
+                this.homeSwitchSettings()
               }
 
               // 「更多功能」折叠区：收纳原版米家明面之外的扩展属性，点击展开/收起。

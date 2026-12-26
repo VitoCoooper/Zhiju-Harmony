@@ -135,7 +135,7 @@ export class MijiaApiClient {
       );
     }
     if (response.status === 502 || response.status === 503 || response.status === 504) {
-      throw new XiaomiNetworkError(`HTTP ${response.status}`);
+      throw new XiaomiNetworkError(`HTTP ${response.status}`, response.status);
     }
     return this.parseResponse(response, this.auth.ssecurity, nonce);
   }
@@ -279,7 +279,7 @@ export class MijiaApiClient {
         previousStartDid = startDid;
         startDid = asString(result['max_did']);
         if (startDid.length > 0 && startDid === previousStartDid) {
-          throw new XiaomiCloudError(`device pagination cursor did not advance for home ${homeId}`);
+          throw new XiaomiCloudError(`device pagination cursor did not advance homeId=${homeId}`);
         }
         hasMore = result['has_more'] === true && startDid.length > 0;
       } else {
@@ -537,7 +537,7 @@ export class MijiaApiClient {
         return homes[i].uid;
       }
     }
-    throw new XiaomiCloudError(`home not found: ${homeId}`);
+    throw new XiaomiCloudError(`home not found homeId=${homeId}`);
   }
 
   private requestHeaders(): Record<string, string> {
@@ -570,7 +570,7 @@ export class MijiaApiClient {
       throw new XiaomiCloudError(`mijia api status ${response.status}`, response.status);
     }
     if (response.body.trim().toLowerCase().includes('invalid token')) {
-      throw new XiaomiCloudError('Mijia API returned Invalid Token');
+      throw new XiaomiAuthError(XiaomiErrorCode.AUTH_TOKEN_EXPIRED, '登录已失效，请重新扫码登录', 401);
     }
     let parsed: Object | undefined;
     try {
@@ -585,12 +585,12 @@ export class MijiaApiClient {
       );
       const plainText = new util.TextDecoder('utf-8').decode(decrypted);
       if (plainText.trim().toLowerCase().includes('invalid token')) {
-        throw new XiaomiCloudError('Mijia API returned Invalid Token');
+        throw new XiaomiAuthError(XiaomiErrorCode.AUTH_TOKEN_EXPIRED, '登录已失效，请重新扫码登录', 401);
       }
       try {
         parsed = JSON.parse(plainText) as Object;
       } catch (err) {
-        throw new XiaomiCloudError(`Mijia API returned non-JSON response: ${plainText.trim().slice(0, 80)}`);
+        throw new XiaomiCloudError('Mijia API returned non-JSON response');
       }
     }
     if (parsed === null || parsed === undefined) {

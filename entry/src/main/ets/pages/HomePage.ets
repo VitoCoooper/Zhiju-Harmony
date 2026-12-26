@@ -19,6 +19,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { HomeCard, homeCards, reportedKey, splitSetting, SwitchChannel, selectedChannels, switchTarget,
+  toggleHomeSwitch } from '../utils/HomeSwitch';
 import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
@@ -176,7 +178,6 @@ struct HomePage {
   @StorageLink('hideOfflineDevices') @Watch('onHideOfflineDevicesChanged') hideOfflineDevices: boolean = false;
   @StorageLink('dualColumnMode') dualColumnMode: boolean = false;
   @StorageLink('autoMultiColumn') autoMultiColumn: boolean = false;
-  @StorageProp('isLargeScreen') isLargeScreen: boolean = false;
   @StorageProp('is2in1') is2in1: boolean = false;
   @StorageProp('isWearable') isWearable: boolean = false;
   @StorageProp('currentWidthBreakpoint') @Watch('onBreakpointChange')
@@ -217,7 +218,10 @@ struct HomePage {
   @State roomDragDx: number = 0;
   private roomDragConsumed: number = 0;
   private roomChipWidths: Map<string, number> = new Map();
-  @State filteredDevices: XiaomiDevice[] = [];
+  @State filteredCards: HomeCard[] = [];
+  @StorageProp('homeSwitchVersion') @Watch('onHomeSwitchChanged') homeSwitchVersion: number = 0;
+  private splitChannels: Map<string, SwitchChannel[]> = new Map();
+  private refreshKeysPending: boolean = false;
   @State searchKeyword: string = '';
   @State showHomeSearch: boolean = false;
   @State failedIconDids: string[] = [];
@@ -291,9 +295,9 @@ struct HomePage {
     this.loadPersistedQuickPower();
     this.unsubscribePower = xiaomiDataService.getEventBus().subscribe('property_changed', (event: DeviceEvent) => {
       const prop = event.payload as DevicePropertyResult;
-      const power = this.quickPowerProps.get(event.did);
-      if (power?.siid === prop.siid && power.piid === prop.piid) {
-        this.updateQuickState(event.did, switchState(prop.value));
+      const key = this.reportKey(prop);
+      if (key !== undefined) {
+        this.updateQuickState(key, switchState(prop.value), event.did);
         this.persistQuickPowerStates();
         try {
           WidgetSyncService.refreshAllWidgets(this.getUIContext().getHostContext() as common.UIAbilityContext);
@@ -425,11 +429,11 @@ struct HomePage {
         return;
       }
       this.errorMessage = userMessage(err as Error, '加载家庭数据失败');
-      Logger.error('load home data failed, %{public}s', this.errorMessage);
-      if (err instanceof XiaomiAuthError) {
-        await xiaomiDataService.clearSession();
-        this.getUIContext().getRouter().replaceUrl({ url: 'pages/LoginPage' });
+      if (err instanceof XiaomiAuthError && await xiaomiDataService.sessionExpired() && seq === this.loadDataSeq) {
+        await this.confirmLogout();
+        return;
       }
+      Logger.error('load home data failed, %{public}s', this.errorMessage);
     } finally {
       if (!silent && seq === this.loadDataSeq) {
         this.loading = false;
@@ -507,10 +511,6 @@ struct HomePage {
     } catch (err) {
       this.scenesError = userMessage(err as Error, '加载自动化失败');
       Logger.error('load scenes failed, %{public}s', this.scenesError);
-      if (err instanceof XiaomiAuthError) {
-        await xiaomiDataService.clearSession();
-        this.getUIContext().getRouter().replaceUrl({ url: 'pages/LoginPage' });
-      }
     } finally {
       this.scenesLoading = false;
     }
@@ -696,9 +696,40 @@ struct HomePage {
     return key === 'local' ? this.localScenes.length : this.scenesForCategory(key).length;
   }
 
-  private hasQuickSwitch(device: XiaomiDevice): boolean {
-    const power = this.quickPowerProps.get(device.did);
-    return device.online && power !== undefined && power.used;
+  // 已选择拆分但规格尚未就绪时，保留详情入口，禁止退回第一路控制。
+  private syncSplitSelection(): void {
+    for (const device of this.allVisibleDevices) {
+      const selected = AppSettingsStore.getStringArray(splitSetting(device.did), []);
+      const previous = this.splitChannels.get(device.did);
+      if (!selected.length && !previous) continue;
+      if (previous && previous.length === selected.length && previous.every(item => selected.includes(item.id)) &&
+        selected.length > 0) continue;
+      for (const card of this.cardsFor(device)) this.confirmedPower.delete(card.key);
+      if (selected.length) this.splitChannels.set(device.did, []);
+      else this.splitChannels.delete(device.did);
+    }
+  }
+
+  private onHomeSwitchChanged(): void {
+    this.syncSplitSelection();
+    this.updateFilteredDevices();
+    this.loadQuickSwitchStates();
+  }
+
+  private cardsFor(device: XiaomiDevice): HomeCard[] {
+    return homeCards(device, this.splitChannels.get(device.did));
+  }
+
+  private reportKey(item: DevicePropertyParam): string | undefined {
+    return reportedKey(item, this.splitChannels.get(item.did), this.quickPowerProps.get(item.did));
+  }
+
+  private hasQuickSwitch(card: HomeCard): boolean {
+    return card.device.online && switchTarget(card, this.quickPowerProps.get(card.device.did)) !== undefined;
+  }
+
+  private anyKeyOn(device: XiaomiDevice): boolean {
+    return this.cardsFor(device).some(card => this.confirmedPower.has(card.key) && this.quickPowerStates[card.key] === true);
   }
 
   /** 恢复持久化的快捷开关属性与状态（冷启动按钮立即可见，颜色为上次已知状态） */
@@ -745,6 +776,7 @@ struct HomePage {
   /** 首页快捷开关：分批解析未知规格 + 合并批量读取在线设备电源状态 */
   async loadQuickSwitchStates(force: boolean = true): Promise<void> {
     if (this.quickRefreshInFlight) {
+      if (force) this.refreshKeysPending = true;
       return;
     }
     const now = Date.now();
@@ -757,12 +789,13 @@ struct HomePage {
       const needSpec: XiaomiDevice[] = [];
       for (let i = 0; i < this.allVisibleDevices.length; i++) {
         const device = this.allVisibleDevices[i];
+        const needsChannels = this.splitChannels.get(device.did)?.length === 0;
         if (!device.online) {
-          this.confirmedPower.delete(device.did);
-          continue;
+          for (const card of this.cardsFor(device)) this.confirmedPower.delete(card.key);
+        } else {
+          onlineDevices.push(device);
         }
-        onlineDevices.push(device);
-        if (this.quickPowerProps.get(device.did) === undefined && !this.isRouterDevice(device)) {
+        if (needsChannels || (device.online && !this.quickPowerProps.has(device.did) && !this.isRouterDevice(device))) {
           needSpec.push(device);
         }
       }
@@ -777,6 +810,11 @@ struct HomePage {
           await Promise.all(batch.map(async (device: XiaomiDevice): Promise<void> => {
             try {
               const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+              const selected = AppSettingsStore.getStringArray(splitSetting(device.did), []);
+              if (selected.length) {
+                const channels = selectedChannels(spec, selected);
+                this.splitChannels.set(device.did, channels);
+              }
               const found = this.findPowerProperty(spec);
               // 无电源属性（传感器/网关/IR 虚拟设备等）标记为不可开关，不再重试
               const power: AlertPropertyInfo = found === null ? { siid: -1, piid: -1, used: false } : found;
@@ -795,25 +833,22 @@ struct HomePage {
         this.persistQuickPowerProps();
       }
 
+      this.updateFilteredDevices();
       // 2) 收集所有具备电源开关的在线设备，合并批量读取
       const params: DevicePropertyParam[] = [];
       const deviceByDid = new Map<string, XiaomiDevice>();
       const readVersions = new Map<string, number>();
       for (let i = 0; i < onlineDevices.length; i++) {
         const device = onlineDevices[i];
-        const power = this.quickPowerProps.get(device.did);
-        if (power === undefined || !power.used) {
-          continue;
+        for (const card of this.cardsFor(device)) {
+          const target = switchTarget(card, this.quickPowerProps.get(device.did));
+          if (!target) continue;
+          const version = (this.quickReadVersion.get(card.key) ?? 0) + 1;
+          this.quickReadVersion.set(card.key, version);
+          readVersions.set(card.key, version);
+          deviceByDid.set(device.did, device);
+          params.push(target);
         }
-        const version = (this.quickReadVersion.get(device.did) ?? 0) + 1;
-        this.quickReadVersion.set(device.did, version);
-        readVersions.set(device.did, version);
-        deviceByDid.set(device.did, device);
-        params.push({
-          did: device.did,
-          siid: power.siid,
-          piid: power.piid
-        });
       }
 
       if (params.length > 0) {
@@ -827,39 +862,33 @@ struct HomePage {
             const results = await controller.getProperties(chunk[0].did, chunk);
             for (let j = 0; j < results.length; j++) {
               const item = results[j];
-              if (this.quickReadVersion.get(item.did) !== readVersions.get(item.did)) {
-                continue;
-              }
-              const parsed = switchState(item.value);
-              this.confirmedPower.add(item.did);
-              this.quickReadVersion.set(item.did, (readVersions.get(item.did) ?? 0) + 1);
-              updatedValues.set(item.did, parsed);
+              const key = this.reportKey(item);
+              if (!key || !readVersions.has(key) || this.quickReadVersion.get(key) !== readVersions.get(key)) continue;
+              updatedValues.set(key, switchState(item.value));
               batchUpdated = true;
             }
           } catch (_err) {
             // 批量失败时仅回退当前批次单台读取
             await Promise.all(chunk.map(async (p: DevicePropertyParam): Promise<void> => {
               const dev = deviceByDid.get(p.did);
-              const power = this.quickPowerProps.get(p.did);
-              if (dev !== undefined && power !== undefined && power.used) {
-                await this.refreshQuickSwitchState(dev, power);
+              const key = this.reportKey(p);
+              if (dev && key && this.quickReadVersion.get(key) === readVersions.get(key)) {
+                await this.refreshQuickSwitchState(dev, p, key);
               }
             }));
           }
         }
         if (batchUpdated) {
           const nextStates: Record<string, boolean> = {};
-          const existingKeys = Object.keys(this.quickPowerStates);
-          for (let i = 0; i < existingKeys.length; i++) {
-            const key = existingKeys[i];
-            if (!updatedValues.has(key)) {
+          for (const key of Object.keys(this.quickPowerStates)) {
+            if (!updatedValues.has(key) || this.quickReadVersion.get(key) !== readVersions.get(key)) {
               nextStates[key] = this.quickPowerStates[key];
             }
           }
-          updatedValues.forEach((val: boolean | undefined, did: string) => {
-            if (val !== undefined) {
-              nextStates[did] = val;
-            }
+          updatedValues.forEach((val: boolean | undefined, key: string) => {
+            if (this.quickReadVersion.get(key) !== readVersions.get(key)) return;
+            this.confirmedPower.add(key);
+            if (val !== undefined) nextStates[key] = val;
           });
           this.quickPowerStates = nextStates;
           if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
@@ -878,26 +907,31 @@ struct HomePage {
       }
     } finally {
       this.quickRefreshInFlight = false;
+      if (this.refreshKeysPending) {
+        this.refreshKeysPending = false;
+        this.loadQuickSwitchStates();
+      }
     }
   }
 
-  private updateQuickState(did: string, value: boolean | undefined): void {
-    this.confirmedPower.add(did);
-    this.quickReadVersion.set(did, (this.quickReadVersion.get(did) ?? 0) + 1);
+  private updateQuickState(cardKey: string, value: boolean | undefined, deviceId: string): void {
+    this.confirmedPower.add(cardKey);
+    this.quickReadVersion.set(cardKey, (this.quickReadVersion.get(cardKey) ?? 0) + 1);
     const next: Record<string, boolean> = {};
     for (const key of Object.keys(this.quickPowerStates)) {
-      if (key !== did) {
+      if (key !== cardKey) {
         next[key] = this.quickPowerStates[key];
       }
     }
     if (value !== undefined) {
-      next[did] = value;
+      next[cardKey] = value;
     }
     this.quickPowerStates = next;
     if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
       this.updateFilteredDevices();
     }
-    this.syncOnDeviceEntry(did, value);
+    const device = this.allVisibleDevices.find(item => item.did === deviceId);
+    if (device) this.syncOnDeviceEntry(deviceId, this.anyKeyOn(device));
   }
 
   private syncOnDeviceEntry(did: string, value: boolean | undefined): void {
@@ -935,7 +969,7 @@ struct HomePage {
       if (!device.online || this.isDeviceExcluded(device.did)) {
         continue;
       }
-      if (this.confirmedPower.has(device.did) && this.quickPowerStates[device.did] === true) {
+      if (this.anyKeyOn(device)) {
         next.push({
           did: device.did,
           name: device.name,
@@ -948,10 +982,10 @@ struct HomePage {
     this.onDeviceCount = next.length;
   }
 
-  async refreshQuickSwitchState(device: XiaomiDevice, power: AlertPropertyInfo): Promise<void> {
+  async refreshQuickSwitchState(device: XiaomiDevice, power: DevicePropertyParam, key: string): Promise<void> {
     const did = device.did;
-    const version = (this.quickReadVersion.get(did) ?? 0) + 1;
-    this.quickReadVersion.set(did, version);
+    const version = (this.quickReadVersion.get(key) ?? 0) + 1;
+    this.quickReadVersion.set(key, version);
     let state: boolean | undefined = undefined;
     try {
       const controller = await xiaomiDataService.getDeviceController(device);
@@ -959,40 +993,42 @@ struct HomePage {
     } catch (err) {
       Logger.warn('未能读取快捷开关状态');
     }
-    if (this.quickReadVersion.get(did) === version) {
-      this.updateQuickState(did, state);
+    if (this.quickReadVersion.get(key) === version && this.reportKey(power) === key) {
+      this.updateQuickState(key, state, did);
     }
   }
 
-  async toggleQuickSwitch(device: XiaomiDevice): Promise<void> {
+  async toggleQuickSwitch(card: HomeCard): Promise<void> {
+    const device = card.device;
+    const cardKey = card.key;
     const did = device.did;
-    const power = this.quickPowerProps.get(did);
-    const current = this.quickPowerStates[did];
-    if (DeviceRemovalStore.isRemoved(did) || !device.online || !power?.used || this.quickPending.includes(did)) {
+    const power = switchTarget(card, this.quickPowerProps.get(did));
+    const current = this.quickPowerStates[cardKey];
+    if (DeviceRemovalStore.isRemoved(did) || !device.online || !power || this.quickPending.includes(cardKey)) {
       return;
     }
-    this.quickPending = this.quickPending.concat([did]);
+    this.quickPending = this.quickPending.concat([cardKey]);
     Haptic.soft();
     try {
       // 状态缺失时只刷新，避免误开设备。
-      if (current === undefined || !this.confirmedPower.has(did)) {
-        await this.refreshQuickSwitchState(device, power);
+      if (current === undefined || !this.confirmedPower.has(cardKey)) {
+        await this.refreshQuickSwitchState(device, power, cardKey);
         this.getUIContext().getPromptAction().showToast({
-          message: this.quickPowerStates[did] === undefined ? '未读取到电源状态，请进入详情操作' : '状态已刷新，再点一次切换'
+          message: this.quickPowerStates[cardKey] === undefined ? '未读取到电源状态，请进入详情操作' : '状态已刷新，再点一次切换'
         });
         return;
       }
       const controller = await xiaomiDataService.getDeviceController(device);
-      if (DeviceRemovalStore.isRemoved(did)) return;
-      const actual = await controller.setReadableSwitch(did, power.siid, power.piid, !current);
+      if (DeviceRemovalStore.isRemoved(did) || this.reportKey(power) !== cardKey) return;
+      const actual = await toggleHomeSwitch(controller, power, current);
       if (actual !== !current) {
         this.getUIContext().getPromptAction().showToast({ message: '开关状态未确认，请稍后刷新' });
       }
     } catch (err) {
-      this.getUIContext().getPromptAction().showToast({ message: '开关操作未确认，请核对设备状态' });
-      await this.refreshQuickSwitchState(device, power);
+      this.getUIContext().getPromptAction().showToast({ message: userMessage(err as Error, '开关操作未确认，请核对设备状态') });
+      await this.refreshQuickSwitchState(device, power, cardKey);
     } finally {
-      this.quickPending = this.quickPending.filter((key: string): boolean => key !== did);
+      this.quickPending = this.quickPending.filter((key: string): boolean => key !== cardKey);
     }
   }
 
@@ -1250,10 +1286,6 @@ struct HomePage {
     } catch (err) {
       Logger.error('build alerts failed, %{public}s',
         err instanceof Error ? err.message : String(err));
-      if (err instanceof XiaomiAuthError) {
-        await xiaomiDataService.clearSession();
-        this.getUIContext().getRouter().replaceUrl({ url: 'pages/LoginPage' });
-      }
     } finally {
       this.alertsLoading = false;
     }
@@ -1280,10 +1312,6 @@ struct HomePage {
       this.cloudMessageError = userMessage(err as Error, '云端消息加载失败');
       Logger.warn('load cloud messages failed, %{public}s',
         err instanceof Error ? err.message : String(err));
-      if (err instanceof XiaomiAuthError) {
-        await xiaomiDataService.clearSession();
-        this.getUIContext().getRouter().replaceUrl({ url: 'pages/LoginPage' });
-      }
     } finally {
       this.cloudMessageLoading = false;
       if (homeId !== this.selectedHomeId && this.activeTab === 2) {
@@ -1442,6 +1470,7 @@ struct HomePage {
 
   private rebuildVisibleDevices(): void {
     this.allVisibleDevices = DeviceRemovalStore.filter(this.familyDevices);
+    this.syncSplitSelection();
     this.rebuildRoomChips();
     if (this.selectedRoomKey !== ROOM_ALL_KEY && this.findChip(this.selectedRoomKey) === null) {
       this.selectedRoomKey = ROOM_ALL_KEY;
@@ -1451,7 +1480,7 @@ struct HomePage {
     this.loadDeviceIcons(this.devices);
     this.statusMessage = '';
     FeedbackLogService.recordOperation('PAGE',
-      `首页设备列表: 共 ${this.devices.length} 台，${this.deviceListSummary(this.devices)}`);
+      `首页设备列表: 共 ${this.devices.length} 台`);
     const excludeOptions: InfoExcludeOption[] = [];
     for (let i = 0; i < this.devices.length; i++) {
       excludeOptions.push({
@@ -1590,7 +1619,7 @@ struct HomePage {
         try {
           spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, this.getUIContext().getHostContext() as common.UIAbilityContext);
         } catch (err) {
-          Logger.warn('load info spec failed for %{public}s, %{public}s',
+          Logger.warn('load info spec failed did=%{public}s, %{public}s',
             device.did, err instanceof Error ? err.message : String(err));
           continue;
         }
@@ -1651,7 +1680,14 @@ struct HomePage {
           };
           pm25Targets.push(pm25Target);
         }
-        if (switchProp !== null && switchProp.readable) {
+        const selected = AppSettingsStore.getStringArray(splitSetting(device.did), []);
+        const channels = selectedChannels(spec, selected);
+        if (channels.length) {
+          for (const channel of channels) {
+            switchTargets.push({ did: device.did, name: device.name, roomName: device.roomName,
+              siid: channel.siid, piid: channel.piid, unit: '' });
+          }
+        } else if (!selected.length && switchProp !== null && switchProp.readable) {
           const switchTarget: InfoPropertyTarget = {
             did: device.did,
             name: device.name,
@@ -1751,25 +1787,12 @@ struct HomePage {
       }
       Logger.error('load info data failed, %{public}s',
         err instanceof Error ? err.message : String(err));
-      if (err instanceof XiaomiAuthError) {
-        await xiaomiDataService.clearSession();
-        this.getUIContext().getRouter().replaceUrl({ url: 'pages/LoginPage' });
-      }
     } finally {
       this.infoFetching = false;
       if (!silent) {
         this.infoLoading = false;
       }
     }
-  }
-
-  private deviceListSummary(devices: XiaomiDevice[]): string {
-    const parts: string[] = [];
-    for (let i = 0; i < devices.length; i++) {
-      const device = devices[i];
-      parts.push(`${device.name}(${device.did},${device.online ? '在线' : '离线'},${device.roomName})`);
-    }
-    return parts.join(' | ');
   }
 
   private async fetchSwitchOnDevices(
@@ -1801,10 +1824,11 @@ struct HomePage {
       valueMap.set(key, results[i].value);
     }
     const entries: InfoDeviceEntry[] = [];
+    const counted = new Set<string>();
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
       const key = `${target.did}.${target.siid}.${target.piid}`;
-      if (switchState(valueMap.get(key)) !== true) {
+      if (counted.has(target.did) || switchState(valueMap.get(key)) !== true) {
         continue;
       }
       const entry: InfoDeviceEntry = {
@@ -1813,6 +1837,7 @@ struct HomePage {
         roomName: target.roomName,
         valueText: '开启'
       };
+      counted.add(target.did);
       entries.push(entry);
     }
     return entries;
@@ -2512,16 +2537,7 @@ struct HomePage {
   private updateFilteredDevices(): void {
     const keyword = this.searchKeyword.trim().toLowerCase();
     let base: XiaomiDevice[] = this.devices;
-    if (this.selectedRoomKey === ROOM_ACTIVE_KEY) {
-      const activeOnly: XiaomiDevice[] = [];
-      for (let i = 0; i < this.devices.length; i++) {
-        const d = this.devices[i];
-        if (d.online && this.quickPowerStates[d.did] === true) {
-          activeOnly.push(d);
-        }
-      }
-      base = activeOnly;
-    } else if (this.selectedRoomKey !== ROOM_ALL_KEY) {
+    if (this.selectedRoomKey !== ROOM_ACTIVE_KEY && this.selectedRoomKey !== ROOM_ALL_KEY) {
       const chip = this.findChip(this.selectedRoomKey);
       if (chip !== null) {
         const roomFiltered: XiaomiDevice[] = [];
@@ -2533,23 +2549,21 @@ struct HomePage {
         base = roomFiltered;
       }
     }
-    if (keyword.length === 0) {
-      this.filteredDevices = base;
-      return;
-    }
-    const next: XiaomiDevice[] = [];
-    for (let i = 0; i < base.length; i++) {
-      const device = base[i];
-      const roomName = this.localRoomTitleForDevice(device);
-      const displayName = this.homeDisplayName(device);
-      if (displayName.toLowerCase().includes(keyword) ||
-        device.name.toLowerCase().includes(keyword) ||
-        device.model.toLowerCase().includes(keyword) ||
-        roomName.toLowerCase().includes(keyword)) {
-        next.push(device);
+    const next: HomeCard[] = [];
+    for (const device of base) {
+      for (const card of this.cardsFor(device)) {
+        if (this.selectedRoomKey === ROOM_ACTIVE_KEY && (!device.online || !this.quickPowerStates[card.key])) continue;
+        if (!keyword || this.cardName(card).toLowerCase().includes(keyword) ||
+          device.name.toLowerCase().includes(keyword) || device.model.toLowerCase().includes(keyword) ||
+          this.localRoomTitleForDevice(device).toLowerCase().includes(keyword)) next.push(card);
       }
     }
-    this.filteredDevices = next;
+    this.filteredCards = next;
+  }
+
+  private cardName(card: HomeCard): string {
+    const name = this.homeDisplayName(card.device);
+    return card.channel ? card.channel.label + ' · ' + name : name;
   }
 
   private selectRoom(key: string): void {
@@ -3464,50 +3478,50 @@ struct HomePage {
     }
   }
 
-  private quickStatus(device: XiaomiDevice): string {
-    if (!device.online) {
+  private quickStatus(card: HomeCard): string {
+    if (!card.device.online) {
       return '离线';
     }
-    if (this.quickPending.includes(device.did)) {
+    if (this.quickPending.includes(card.key)) {
       return '同步中';
     }
-    const state = this.quickPowerStates[device.did];
-    if (state !== undefined && !this.confirmedPower.has(device.did)) {
+    const state = this.quickPowerStates[card.key];
+    if (state !== undefined && !this.confirmedPower.has(card.key)) {
       return state ? '上次开启' : '上次关闭';
     }
     return state === undefined ? '待刷新' : (state ? '已开启' : '已关闭');
   }
 
   @Builder
-  deviceGridCard(device: XiaomiDevice) {
+  deviceGridCard(device: XiaomiDevice, card: HomeCard) {
     Column() {
       HomeDeviceCard({
-        displayName: this.homeDisplayName(device),
+        displayName: this.cardName(card),
         locationText: this.deviceLocation(device) || '未分配房间',
-        statusText: this.quickStatus(device),
-        showStatus: !device.online || (this.quickPowerVersion >= 0 && this.hasQuickSwitch(device)),
+        statusText: this.quickStatus(card),
+        showStatus: !device.online || (this.quickPowerVersion >= 0 && this.hasQuickSwitch(card)),
         iconUrl: this.deviceIconVersion >= 0 ? this.resolvedDeviceIcon(device) : '',
         fallbackIcon: this.deviceFallbackIcon(device),
         online: device.online,
         isFavorite: this.isFavoriteDevice(device.did),
-        hasQuickSwitch: this.quickPowerVersion >= 0 && this.hasQuickSwitch(device),
-        isPowerKnown: this.quickPowerStates[device.did] !== undefined,
-        isPowerOn: this.quickPowerStates[device.did] === true,
-        isPending: this.quickPending.includes(device.did),
+        hasQuickSwitch: this.quickPowerVersion >= 0 && this.hasQuickSwitch(card),
+        isPowerKnown: this.quickPowerStates[card.key] !== undefined,
+        isPowerOn: this.quickPowerStates[card.key] === true,
+        isPending: this.quickPending.includes(card.key),
         isDarkMode: this.isDarkMode,
         glassCardEnabled: this.glassCardEnabled,
         immersiveLightEnabled: this.immersiveLightEnabled,
         leftHandMode: this.smartHoldingEnabled && this.holdingHandSide === 'left',
-        nameFontFamily: this.appFontFamily(this.homeDisplayName(device)),
+        nameFontFamily: this.appFontFamily(this.cardName(card)),
         textPrimaryColor: this.textPrimaryColor(),
         textSecondaryColor: this.textSecondaryColor(),
         onOpen: () => {
           Haptic.soft();
-          FeedbackLogService.recordOperation('UI', `点击设备 ${this.homeDisplayName(device)} (${device.did})`);
+          FeedbackLogService.recordOperation('UI', `点击设备 did=${device.did}`);
           this.pageInfos.pushPathByName('deviceDetail', new DeviceDetailRouteParam(device.did));
         },
         onToggle: () => {
-          this.toggleQuickSwitch(device);
+          this.toggleQuickSwitch(card);
         }
       })
     }
@@ -3526,6 +3540,7 @@ struct HomePage {
             .fontSize(16)
             .fontColor([this.textSecondaryColor()])
           TextInput({ text: this.searchKeyword, placeholder: '搜索设备名称、型号或房间' })
+            .id('homeSearch')
             .layoutWeight(1)
             .height(42)
             .backgroundColor(Color.Transparent)
@@ -3573,7 +3588,7 @@ struct HomePage {
           .fontSize(14)
           .fontColor(HwColor.primary)
       }
-      if (!this.loading && this.errorMessage.length === 0 && this.filteredDevices.length === 0) {
+      if (!this.loading && this.errorMessage.length === 0 && this.filteredCards.length === 0) {
         Text(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备'))
           .fontFamily(this.appFontFamily(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备')))
           .fontWeight(this.appFontWeight())
@@ -3588,7 +3603,7 @@ struct HomePage {
         this.homeSceneShortcutStrip()
       }
 
-      if (this.filteredDevices.length > 0) {
+      if (this.filteredCards.length > 0) {
         this.homeDeviceGrid()
       }
       if (this.showOverviewCards && this.selectedRoomKey === ROOM_ALL_KEY &&
@@ -3716,13 +3731,13 @@ struct HomePage {
       justifyContent: FlexAlign.SpaceBetween,
       alignItems: ItemAlign.Start
     }) {
-      ForEach(this.filteredDevices, (device: XiaomiDevice) => {
+      ForEach(this.filteredCards, (card: HomeCard) => {
         Column() {
-          this.deviceGridCard(device)
+          this.deviceGridCard(card.device, card)
         }
         .width('48.5%')
         .margin({ bottom: 12 })
-      }, (device: XiaomiDevice) => `${device.did}_${device.online}_${device.name}_${device.roomId}_${device.roomName}`)
+      }, (card: HomeCard) => `${card.key}_${card.device.online}_${card.device.name}_${card.device.roomId}_${card.device.roomName}`)
     }
     .width('100%')
   }
@@ -5471,7 +5486,8 @@ struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDarkMode ? HwColor.backgroundDark : HwColor.background)
-    .mode(this.isLargeScreen && !this.pcLayoutEnabled && this.autoMultiColumn ? NavigationMode.Auto : NavigationMode.Stack)
+    .mode(this.autoMultiColumn && !this.pcLayoutEnabled && this.screenWidthVp >= 840
+      ? NavigationMode.Auto : NavigationMode.Stack)
     .titleBar({
       avoidLayoutSafeArea: true,
       style: {
@@ -5522,6 +5538,15 @@ struct HomePage {
   }
   .width('100%')
   .height('100%')
+    .keyboardShortcut('F', [ModifierKey.CTRL], () => {
+      if (this.pageInfos.size() > 0 || this.isWearable) return;
+      if (this.activeTab !== 0) AppStorage.setOrCreate('pendingHomeTab', 0);
+      this.showHomeSearch = true;
+      setTimeout(() => {
+        this.homeScroller.scrollEdge(Edge.Top);
+        this.getUIContext().getFocusController().requestFocus('homeSearch');
+      }, 50);
+    })
   .bindSheet($$this.showFamilySheet, this.familySelectSheet(), {
       height: SheetSize.MEDIUM,
       dragBar: true,

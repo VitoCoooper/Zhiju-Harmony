@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { XiaomiAuthError } from '../models/XiaomiErrors';
 import { DataSourceState, XiaomiHomeSnapshot } from '../models/CacheState';
 import { MijiaApiClient } from '../cloud/MijiaApiClient';
 import { JsonCache } from '../storage/JsonCache';
@@ -56,11 +57,12 @@ export class XiaomiHomeRepository {
       }
       return snapshot;
     } catch (err) {
+      if (err instanceof XiaomiAuthError) throw err;
       const message = err instanceof Error ? err.message : String(err);
       Logger.warn('cloud snapshot failed, use cache, %{public}s', message);
       const cached = this.readCachedSnapshot();
       if (cached === null) {
-        throw new Error(message);
+        throw err instanceof Error ? err : new Error(message);
       }
       return cached;
     }

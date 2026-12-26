@@ -60,6 +60,7 @@ struct SettingsPage {
   }
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
+  @StorageProp('screenWidthVp') screenWidthVp: number = 0;
   @StorageProp('isLargeScreen') isLargeScreen: boolean = false;
   @StorageProp('is2in1') is2in1: boolean = false;
   @StorageLink('pcLayoutEnabled') pcLayoutEnabled: boolean = false;
@@ -768,7 +769,7 @@ struct SettingsPage {
               })
 
               // 大屏布局
-              if (this.isLargeScreen) {
+              if (this.isLargeScreen || this.screenWidthVp >= 840) {
                 Row({ space: 12 }) {
                   Column({ space: 4 }) {
                     Text('自动多栏')
@@ -776,8 +777,8 @@ struct SettingsPage {
                       .fontWeight(this.appFontWeight())
                       .fontSize(15)
                       .fontColor(this.pcLayoutEnabled ? HwColor.textSecondary : HwColor.textPrimary)
-                    Text(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '平板自动分栏，详情右侧打开')
-                      .fontFamily(this.appFontFamily('平板自动分栏，详情右侧打开'))
+                    Text(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '宽屏时在右侧打开设备详情')
+                      .fontFamily(this.appFontFamily('宽屏时在右侧打开设备详情'))
                       .fontWeight(this.appFontWeight())
                       .fontSize(12)
                       .fontColor(MijiaOverviewCardText)

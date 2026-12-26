@@ -490,7 +490,8 @@ export class WidgetSyncService {
           added.add(target.sceneId);
         }
       }
-      for (let i = 0; i < cached.length; i++) {
+      const single = isCompact && pinnedIds.length === 1 && picked.length === 1;
+      for (let i = 0; !single && i < cached.length; i++) {
         if (!added.has(cached[i].sceneId)) {
           picked.push(cached[i]);
           added.add(cached[i].sceneId);

@@ -295,7 +295,7 @@ struct WidgetManagePage {
             .width('100%')
             if (!this.loading) {
               if (!this.editingCompact) {
-                this.sectionTitle('2×4 卡片固定设备', '每张卡片最多选择两台设备，空位自动推荐收藏或在线设备。')
+                this.sectionTitle('2×4 卡片固定设备', '可选两台设备。两台温湿度计有读数时，会并排显示。')
               } else if (this.formIds.length > 1) {
                 this.sectionTitle('2×2 卡片显示的设备', '按桌面左上角的编号选择卡片，再勾选设备。')
               } else if (this.formIds.length === 1) {
@@ -388,7 +388,7 @@ struct WidgetManagePage {
             // 快捷场景卡片固定场景
             this.sectionTitle(
               `快捷场景卡片（${this.pinnedScenes.length}/4）`,
-              '长按桌面添加「智居快捷场景」卡片即可在桌面一键执行；支持复制指令绑定小艺或 NFC 贴纸'
+              '只固定一个场景时，2×2 卡片会显示一个大按钮。也可以复制指令绑定小艺或 NFC。'
             )
 
             if (this.scenes.length === 0) {

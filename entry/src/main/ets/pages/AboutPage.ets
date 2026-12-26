@@ -56,8 +56,8 @@ struct AboutPage {
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageProp('navigationBarHeight') navigationBarHeight: number = 0;
-  @State versionName: string = '1.3.2';
-  @State versionCode: number = 1001302;
+  @State versionName: string = '1.3.3';
+  @State versionCode: number = 1001304;
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('关于页');
@@ -72,7 +72,7 @@ struct AboutPage {
       );
       return bundleInfo.versionName;
     } catch (_err) {
-      return '1.3.2';
+      return this.versionName;
     }
   }
 
@@ -83,7 +83,7 @@ struct AboutPage {
       );
       return bundleInfo.versionCode;
     } catch (_err) {
-      return 1001301;
+      return this.versionCode;
     }
   }
 

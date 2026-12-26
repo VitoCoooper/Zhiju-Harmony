@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { deviceSymbol } from '../utils/DeviceSymbol';
 import { userMessage } from '../models/XiaomiErrors';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HdsNavDestination } from '@kit.UIDesignKit';
@@ -179,45 +180,6 @@ export struct DeviceManagePage {
     });
   }
 
-  private deviceSymbol(device: XiaomiDevice): Resource {
-    const text = `${device.model} ${device.name}`.toLowerCase();
-    if (text.includes('fishbowl') || text.includes('fish-tank') || text.includes('鱼缸')) {
-      return $r('app.media.ic_dev_fishbowl');
-    }
-    if (text.includes('aircondition') || text.includes('acpartner') || text.includes('kt') || text.includes('空调')) {
-      return $r('app.media.ic_dev_ac');
-    }
-    if (text.includes('light') || text.includes('bulb') || text.includes('lamp') || text.includes('灯')) {
-      return $r('app.media.ic_dev_light');
-    }
-    if (text.includes('humid') || text.includes('dehumid') || text.includes('airfresh') || text.includes('fresh') ||
-      text.includes('purifier') || text.includes('净化') || text.includes('加湿')) {
-      return $r('app.media.ic_dev_purifier');
-    }
-    if (text.includes('camera') || text.includes('doorbell') || text.includes('ipc') || text.includes('摄像')) {
-      return $r('app.media.ic_dev_camera');
-    }
-    if (text.includes('lock') || text.includes('门锁')) {
-      return $r('app.media.ic_dev_lock');
-    }
-    if (text.includes('speaker') || text.includes('sound') || text.includes('音箱')) {
-      return $r('app.media.ic_dev_speaker');
-    }
-    if (text.includes('router') || text.includes('wifi') || text.includes('.ap.') || text.includes('路由')) {
-      return $r('app.media.ic_dev_router');
-    }
-    if (text.includes('plug') || text.includes('socket') || text.includes('switch') || text.includes('插座')) {
-      return $r('app.media.ic_dev_plug');
-    }
-    if (text.includes('curtain') || text.includes('motor') || text.includes('窗帘')) {
-      return $r('app.media.ic_dev_curtain');
-    }
-    if (text.includes('sensor') || text.includes('gateway') || text.includes('传感')) {
-      return $r('app.media.ic_dev_sensor');
-    }
-    return $r('app.media.ic_dev_generic');
-  }
-
   private resolvedDeviceIcon(device: XiaomiDevice): string {
     if (device.icon.length > 0) {
       return device.icon;
@@ -343,7 +305,7 @@ export struct DeviceManagePage {
               }
             })
         } else {
-          Image(this.deviceSymbol(device))
+          Image(deviceSymbol(device.model, device.name))
             .width(40)
             .height(40)
             .objectFit(ImageFit.Contain)
@@ -455,7 +417,7 @@ export struct DeviceManagePage {
           this.sortDevices(nextHidden);
           this.hiddenDevices = nextHidden;
           this.getUIContext().getPromptAction().showToast({ message: `已隐藏「${name}」，可在底部恢复` });
-          FeedbackLogService.recordOperation('UI', '设备管理: 隐藏设备 ' + name + ' (' + device.did + ')');
+          FeedbackLogService.recordOperation('UI', '设备管理: 隐藏设备 did=' + device.did);
         }
       }
     });
@@ -473,7 +435,7 @@ export struct DeviceManagePage {
       this.showHiddenSection = false;
     }
     this.getUIContext().getPromptAction().showToast({ message: `已恢复「${name}」` });
-    FeedbackLogService.recordOperation('UI', '设备管理: 恢复设备 ' + name + ' (' + device.did + ')');
+    FeedbackLogService.recordOperation('UI', '设备管理: 恢复设备 did=' + device.did);
   }
 
   private confirmRestoreAll(): void {
@@ -523,7 +485,7 @@ export struct DeviceManagePage {
               }
             })
         } else {
-          Image(this.deviceSymbol(device))
+          Image(deviceSymbol(device.model, device.name))
             .width(34)
             .height(34)
             .objectFit(ImageFit.Contain)
