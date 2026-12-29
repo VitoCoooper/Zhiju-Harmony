@@ -8,7 +8,8 @@ import { isEnvironmentSensorDevice, widgetSensorTargets } from '../../main/ets/u
 import { DeviceController } from '../../main/ets/controllers/DeviceController';
 import { DeviceEventBus, DeviceEvent } from '../../main/ets/events/DeviceEventBus';
 import { DevicePropertyParam, DevicePropertyResult, SelectableDeviceTransport } from '../../main/ets/controllers/DeviceTransport';
-import { homeCards, reportedKey, selectedChannels, switchChannels, switchTarget, toggleHomeSwitch } from '../../main/ets/utils/HomeSwitch';
+import { homeCardName, homeCards, reportedKey, selectedChannels, switchChannels, switchTarget, toggleHomeSwitch }
+  from '../../main/ets/utils/HomeSwitch';
 import { specs } from './Specs';
 import { expected } from './Expected';
 
@@ -126,13 +127,22 @@ class PanelTransport implements SelectableDeviceTransport {
 
 async function checkSplit(model: string): Promise<void> {
   const spec = parseMIoTSpecInstance(JSON.parse(specs[model]) as Record<string, Object>);
-  const device = parseXiaomiDevice({ 'did': 'panel', 'model': model } as Record<string, Object>);
+  const device = parseXiaomiDevice({ 'did': 'panel', 'model': model, 'name': '面板' } as Record<string, Object>);
   const channels = switchChannels(spec);
   const ids = splitModels[model].split(',');
   const cards = homeCards(device, channels);
   expect(cards.length).assertEqual(ids.length);
   expect(new Set<string>(channels.map(item => item.label)).size).assertEqual(ids.length);
   const primary = channels[0];
+  const names: Record<string, string> = {};
+  expect(homeCardName(cards[0], names)).assertEqual(primary.label + ' · 面板');
+  names[cards[0].key] = '吊灯';
+  names[device.did] = '客厅';
+  expect(homeCardName(cards[0], names)).assertEqual('吊灯');
+  expect(homeCardName(cards[1], names)).assertEqual(channels[1].label + ' · 客厅');
+  names[cards[1].key] = '壁灯';
+  const other = parseXiaomiDevice({ 'did': 'other', 'model': model, 'name': '卧室' } as Record<string, Object>);
+  expect(homeCardName(homeCards(other, channels)[0], names)).assertEqual(primary.label + ' · 卧室');
   const bus = new DeviceEventBus();
   const reports: string[] = [];
   bus.subscribe('property_changed', (event: DeviceEvent) => {
@@ -151,6 +161,7 @@ async function checkSplit(model: string): Promise<void> {
   expect(selectedChannels(spec, ids.slice().reverse()).map(item => item.id).join(',')).assertEqual(splitModels[model]);
   const remaining = homeCards(device, visible);
   expect(remaining.length).assertEqual(ids.length - 1);
+  expect(homeCardName(remaining[0], names)).assertEqual('壁灯');
   expect(reportedKey(switchTarget(cards[0], primary)!, visible, primary) === undefined).assertTrue();
   expect(await toggleHomeSwitch(controller, switchTarget(remaining[0], primary)!, true)).assertFalse();
   expect(transport.writes.length).assertEqual(ids.length + 1);
@@ -163,7 +174,14 @@ async function checkSplit(model: string): Promise<void> {
   const merged = homeCards(device);
   expect(merged.length).assertEqual(1);
   expect(merged[0].key).assertEqual('panel');
+  expect(homeCardName(merged[0], names)).assertEqual('客厅');
   expect(switchTarget(merged[0], primary)!.siid).assertEqual(primary.siid);
+  const splitAgain = homeCards(device, selectedChannels(spec, ids));
+  expect(homeCardName(splitAgain[0], names)).assertEqual('吊灯');
+  names[cards[0].key] = '';
+  expect(homeCardName(splitAgain[0], names)).assertEqual(primary.label + ' · 客厅');
+  expect(homeCardName(splitAgain[1], names)).assertEqual('壁灯');
+  expect(homeCardName(merged[0], names)).assertEqual('客厅');
 }
 
 export default function deviceCompatibility() {

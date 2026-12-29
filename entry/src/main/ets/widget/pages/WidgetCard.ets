@@ -110,6 +110,8 @@ struct WidgetCard {
     }
     .width(28)
     .height(28)
+    .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
+    .accessibilityText('切换电源')
     .borderRadius(14)
     .backgroundColor(isOn ? '#0A59F7' : '#1A000000')
     .justifyContent(FlexAlign.Center)
@@ -159,6 +161,8 @@ struct WidgetCard {
           .padding({ left: 7, right: 7, top: 3, bottom: 3 })
           .borderRadius(10)
           .backgroundColor('#33FFFFFF')
+          .accessibilityText('刷新卡片')
+          .responseRegion({ x: -6, y: -6, width: '125%', height: 32 })
           .onClick(() => {
             this.requestRefresh();
           })

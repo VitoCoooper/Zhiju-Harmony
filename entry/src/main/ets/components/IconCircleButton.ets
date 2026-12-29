@@ -27,15 +27,15 @@ export struct IconCircleButton {
   @Prop iconSize: number = 20;
   @Prop buttonEnabled: boolean = true;
   @Prop @Watch('handleSpinningChange') spinning: boolean = false;
-  @Prop tint: string = '';
+  @Prop tint: ResourceColor = '';
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @State spinAngle: number = 0;
   symbol: Resource = $r('sys.symbol.house');
   onAction: () => void = (): void => {
   };
 
-  private resolvedTint(): string {
-    return this.tint.length > 0 ? this.tint : HwColor.textPrimary;
+  private resolvedTint(): ResourceColor {
+    return this.tint === '' ? HwColor.textPrimary : this.tint;
   }
 
   private handleSpinningChange(): void {

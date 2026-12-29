@@ -208,7 +208,7 @@ export class XiaomiDataService {
   }
 
   async getHomeSnapshot(
-    context: common.UIAbilityContext,
+    context: common.Context,
     forceRefresh: boolean = false
   ): Promise<XiaomiHomeSnapshot> {
     await this.ensureReady();

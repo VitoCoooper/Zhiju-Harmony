@@ -37,22 +37,19 @@ export class DeviceOverrideStore {
     return cloudName;
   }
 
-  /** 保存显示名覆盖（空字符串表示恢复云端名称） */
-  static setNameOverride(did: string, name: string): void {
-    const overrides = DeviceOverrideStore.loadNameOverrides();
+  /** 只覆盖本次修改的名称，空字符串恢复默认名称。 */
+  static setNameOverrides(changes: Record<string, string>): void {
+    const names = DeviceOverrideStore.loadNameOverrides();
     const next: Record<string, string> = {};
-    const keys = Object.keys(overrides);
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      if (key !== did) {
-        next[key] = overrides[key];
-      }
+    for (const key of Object.keys(names)) {
+      if (changes[key] === undefined) next[key] = names[key];
     }
-    const trimmed = name.trim();
-    if (trimmed.length > 0) {
-      next[did] = trimmed;
+    for (const key of Object.keys(changes)) {
+      const name = changes[key].trim();
+      if (name) next[key] = name;
     }
     AppSettingsStore.setString(NAME_OVERRIDES_KEY, JSON.stringify(next));
+    AppStorage.setOrCreate('deviceNameVersion', (AppStorage.get<number>('deviceNameVersion') ?? 0) + 1);
   }
 
   static loadFavorites(): string[] {

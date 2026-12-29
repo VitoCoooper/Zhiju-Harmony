@@ -41,11 +41,20 @@ export function splitSetting(did: string): string {
   return 'homeSwitchKeys.' + did;
 }
 
+export function channelKey(did: string, id: string): string {
+  return `${did}#${id}`;
+}
+
+export function homeCardName(card: HomeCard, names: Record<string, string>): string {
+  const name = names[card.device.did] || card.device.name;
+  return card.channel ? names[card.key] || (card.channel.label + ' · ' + name) : name;
+}
+
 export function homeCards(device: XiaomiDevice, channels?: SwitchChannel[]): HomeCard[] {
   if (!channels) return [{ device, key: device.did }];
   if (!channels.length) return [{ device, key: device.did + '#pending' }];
   return channels.map((channel: SwitchChannel): HomeCard => {
-    return { device, key: `${device.did}#${channel.id}`, channel };
+    return { device, key: channelKey(device.did, channel.id), channel };
   });
 }
 
@@ -67,5 +76,5 @@ export function reportedKey(result: DevicePropertyParam, channels: SwitchChannel
     return primary?.siid === result.siid && primary.piid === result.piid ? result.did : undefined;
   }
   const id = `${result.siid}.${result.piid}`;
-  return channels.some(channel => channel.id === id) ? `${result.did}#${id}` : undefined;
+  return channels.some(channel => channel.id === id) ? channelKey(result.did, id) : undefined;
 }

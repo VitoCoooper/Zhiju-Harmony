@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { RouterStatus, routerSpeeds } from '../utils/RouterStatus';
 import { HwColor } from '../utils/DesignTokens';
 import {
   buildCardPointLightEffect,
@@ -18,6 +19,9 @@ import {
 
 @Component
 export struct HomeDeviceCard {
+  @Prop appearance: string = 'classic';
+  @Prop router: boolean = false;
+  @Prop routerReading: RouterStatus | undefined = undefined;
   @Prop displayName: string = '';
   @Prop locationText: string = '未分配房间';
   @Prop statusText: string = '';
@@ -71,10 +75,156 @@ export struct HomeDeviceCard {
     .height(50)
   }
 
+  @Builder
+  routerCount() {
+    Text(this.routerReading?.count + ' 台在线')
+      .fontSize(12)
+      .fontColor(this.textSecondaryColor)
+      .margin({ top: 5 })
+  }
+
   build() {
+    if (this.appearance === 'tank') {
+      this.tankCard()
+    } else if (this.appearance === 'rooms' || this.appearance === 'scenes') {
+      this.deviceRow()
+    } else {
+      this.classicCard()
+    }
+  }
+
+  @Builder
+  rowPower() {
+    Button({ type: ButtonType.Capsule }) {
+      if (this.isPending) {
+        LoadingProgress().width(21).height(21).color(HwColor.primary)
+      } else if (this.appearance === 'rooms' && this.isPowerKnown) {
+        Row() {
+          Row().width(22).height(22).borderRadius(11).backgroundColor(Color.White)
+        }
+        .width(48).height(28).padding(3).borderRadius(14)
+        .justifyContent(this.isPowerOn ? FlexAlign.End : FlexAlign.Start)
+        .backgroundColor(this.isPowerOn ? HwColor.primary : (this.isDarkMode ? '#526273' : '#CDD2D8'))
+      } else {
+        Stack() {
+          SymbolGlyph(this.isPowerKnown ? $r('sys.symbol.power') : $r('sys.symbol.arrow_counterclockwise'))
+            .fontSize(21)
+            .fontColor([this.isPowerOn && this.isPowerKnown || this.isDarkMode ? Color.White : HwColor.textPrimary])
+        }
+        .width(this.appearance === 'tank' ? 42 : 38).aspectRatio(1).borderRadius(24)
+        .backgroundColor(this.isPowerOn && this.isPowerKnown ? '#00BAFA' :
+          (this.isDarkMode ? '#435367' : '#E3EBF3'))
+      }
+    }
+    .width(48).height(48).padding(0).backgroundColor(Color.Transparent)
+    .enabled(!this.isPending)
+    .accessibilityText(this.displayName + '，' + this.statusText + (this.isPowerKnown ? '，切换电源' : '，刷新状态'))
+    .onClick(() => this.onToggle())
+  }
+
+  @Builder
+  tankCard() {
+    Stack({ alignContent: Alignment.BottomStart }) {
+      Image(this.isDarkMode ? $r('app.media.zhiju_tank') : $r('app.media.zhiju_tank_day'))
+        .width('100%').height('100%').objectFit(ImageFit.Cover)
+        .opacity(this.online ? 1 : 0.5).accessibilityLevel('no')
+      Column({ space: 6 }) {
+        Text(this.displayName)
+          .fontFamily(this.nameFontFamily).fontColor(this.isDarkMode ? Color.White : '#103E49').fontWeight(FontWeight.Bold)
+          .maxFontSize(19).minFontSize(14).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 5 }) {
+          Row().width(6).height(6).borderRadius(3).backgroundColor(this.online ? '#51E8D4' : '#FBBF24')
+          Text(this.showStatus ? this.statusText : '在线')
+            .fontSize(13).fontColor(this.online ? (this.isDarkMode ? '#8BF8EA' : '#00665E') : (this.isDarkMode ? '#FBBF24' : '#884800'))
+          if (this.isFavorite) {
+            SymbolGlyph($r('sys.symbol.star_fill')).fontSize(12).fontColor(['#F5A623'])
+          }
+        }
+      }
+      .width('100%').height('100%').alignItems(HorizontalAlign.Start)
+      .padding({ top: 21, left: 20, right: '50%' })
+      .linearGradient({ angle: 90, colors: this.isDarkMode
+        ? [['#A6001828', 0], ['#55001828', 0.42], ['#00001828', 0.64]]
+        : [['#CCEDFFFF', 0], ['#88EDFFFF', 0.42], ['#00EDFFFF', 0.64]] })
+      .onClick(() => this.onOpen())
+
+      if (this.hasQuickSwitch) {
+        Row() {
+          this.rowPower()
+        }.margin({ left: 17, bottom: 19 })
+      }
+    }
+    .width('100%').aspectRatio(2.4).constraintSize({ minHeight: 152, maxHeight: 260 })
+    .borderRadius(16).clip(true).backgroundColor(this.isDarkMode ? '#061B2A' : '#E2FAFA')
+  }
+
+  @Builder
+  routerLink() {
+    Row({ space: 2 }) {
+      Text('局域网管理').fontSize(13).fontColor(this.isDarkMode ? '#42C9FB' : HwColor.accentText)
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12)
+        .fontColor([this.isDarkMode ? '#42C9FB' : HwColor.accentText])
+    }
+  }
+
+  @Builder
+  deviceRow() {
+    Row({ space: 10 }) {
+      if (this.hasQuickSwitch && this.leftHandMode) {
+        this.rowPower()
+      }
+      Row({ space: this.appearance === 'scenes' ? 24 : 18 }) {
+        this.deviceIconBlock()
+        Column({ space: 5 }) {
+          Row({ space: 4 }) {
+            Text(this.displayName + (this.router && !this.displayName.includes('路由') ? ' · 路由器' : ''))
+              .fontFamily(this.nameFontFamily).fontWeight(FontWeight.Medium).fontSize(16)
+              .fontColor(this.online ? this.textPrimaryColor : this.textSecondaryColor)
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            if (this.isFavorite) {
+              SymbolGlyph($r('sys.symbol.star_fill')).fontSize(12).fontColor(['#F5A623'])
+            }
+          }
+          if (this.appearance === 'scenes' && this.router) {
+            this.routerLink()
+          } else if (this.appearance === 'scenes' && this.showStatus) {
+            Row({ space: 6 }) {
+              Row().width(6).height(6).borderRadius(3)
+                .backgroundColor(!this.online ? '#FBBF24' : (this.isPowerOn ? '#21DABC' : '#92A1B2'))
+              Text(this.statusText).fontSize(13).fontColor(this.textSecondaryColor)
+            }
+          } else {
+            Text() {
+              if (this.showStatus) {
+                Span(this.statusText + ' · ')
+                  .fontColor(this.online && this.isPowerOn ? HwColor.primary : this.textSecondaryColor)
+              }
+              Span((this.routerReading && routerSpeeds(this.routerReading)) || this.locationText)
+            }.fontSize(13).fontColor(this.textSecondaryColor).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        if (this.router && this.appearance !== 'scenes') {
+          this.routerLink()
+        }
+      }
+      .layoutWeight(1).constraintSize({ minHeight: this.appearance === 'scenes' ? 79 : 74 })
+      .padding({ top: 10, bottom: 10 })
+      .onClick(() => this.onOpen())
+      if (this.hasQuickSwitch && !this.leftHandMode) {
+        this.rowPower()
+      }
+    }
+    .padding({ left: this.appearance === 'scenes' ? 21 : 5, right: 10 }).width('100%')
+  }
+
+  @Builder
+  classicCard() {
     Stack({ alignContent: this.leftHandMode ? Alignment.TopStart : Alignment.TopEnd }) {
       Column() {
         Row() {
+          if (this.routerReading?.count !== undefined && this.leftHandMode) {
+            this.routerCount()
+          }
           if (this.leftHandMode) {
             if (this.hasQuickSwitch) {
               Blank().width(44)
@@ -90,6 +240,9 @@ export struct HomeDeviceCard {
           } else {
             this.deviceIconBlock()
             Blank().layoutWeight(1)
+            if (this.routerReading?.count !== undefined) {
+              this.routerCount()
+            }
             if (this.isFavorite) {
               SymbolGlyph($r('sys.symbol.star_fill'))
                 .fontSize(13)
@@ -131,7 +284,9 @@ export struct HomeDeviceCard {
                   : (this.isPowerOn ? (this.isDarkMode ? '#34D399' : '#059669') : this.textSecondaryColor))
               Circle().width(3).height(3).fill(this.textSecondaryColor).opacity(0.6)
             }
-            Text(this.locationText.length > 0 ? this.locationText : '未分配房间')
+            Text((this.routerReading && routerSpeeds(this.routerReading)) || this.locationText || '未分配房间')
+              .minFontSize(9)
+              .maxFontSize(12)
               .fontSize(12)
               .fontColor(this.textSecondaryColor)
               .maxLines(1)

@@ -25,6 +25,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
+import { HOME_LAYOUTS, saveHomeWallpaper } from '../storage/HomeWallpaperStore';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { holdingHandService } from '../services/HoldingHandService';
@@ -125,6 +126,12 @@ struct SettingsPage {
     AppSettingsStore.delete('fontWeightMode');
     AppSettingsStore.delete('fontWeightValue');
     AppSettingsStore.delete('immersiveLightEnabled');
+    const filesDir = this.getUIContext().getHostContext()!.filesDir;
+    for (const layout of HOME_LAYOUTS) {
+      saveHomeWallpaper(filesDir, layout, '');
+    }
+    AppSettingsStore.delete('homeLayout');
+    AppSettingsStore.delete('tankLargeCard');
     AppSettingsStore.delete('cardsFromTop');
     AppSettingsStore.delete('homeSmoothSwitch');
     AppSettingsStore.delete('pcLayoutEnabled');
@@ -156,6 +163,8 @@ struct SettingsPage {
     AppStorage.setOrCreate('fontWeightMode', 'system');
     AppStorage.setOrCreate('fontWeightValue', 400);
     AppStorage.setOrCreate('immersiveLightEnabled', true);
+    AppStorage.setOrCreate('homeLayout', 'classic');
+    AppStorage.setOrCreate('tankLargeCard', false);
     AppStorage.setOrCreate('cardsFromTop', true);
     AppStorage.setOrCreate('homeSmoothSwitch', false);
     AppStorage.setOrCreate('pcLayoutEnabled', deviceInfo.deviceType === '2in1');

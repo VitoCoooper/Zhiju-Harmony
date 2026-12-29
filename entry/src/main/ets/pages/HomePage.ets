@@ -19,7 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { HomeCard, homeCards, reportedKey, splitSetting, SwitchChannel, selectedChannels, switchTarget,
+import { HomeCard, homeCardName, homeCards, reportedKey, splitSetting, SwitchChannel, selectedChannels, switchTarget,
   toggleHomeSwitch } from '../utils/HomeSwitch';
 import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
@@ -32,7 +32,8 @@ import {
   HdsTabsController,
   hdsMaterial
 } from '@kit.UIDesignKit';
-import { isLightDevice, XiaomiDevice, XiaomiHome, XiaomiScene, InfoExcludeOption, LocalScene, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
+import { RouterStatus, routerMetrics, routerStatus } from '../utils/RouterStatus';
+import { isRouterDevice, isLightDevice, XiaomiDevice, XiaomiHome, XiaomiScene, InfoExcludeOption, LocalScene, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { LocalSceneStore } from '../storage/LocalSceneStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
@@ -66,10 +67,12 @@ import {
 import { isCelsiusUnit, celsiusToFahrenheit } from '../utils/TemperatureDisplay';
 import { findPrimaryPower, switchState, translateMiotUnit } from '../components/CapabilityRenderer';
 import { IconCircleButton } from '../components/IconCircleButton';
+import { HomeSections, homeSections, isTank } from '../utils/HomeLayout';
 import { HomeDeviceCard } from '../components/HomeDeviceCard';
 import { HomeLocalSceneCard, HomeCloudSceneCard } from '../components/HomeSceneCard';
 import { HomeCloudMessageCard, HomeDeviceAlertCard } from '../components/HomeAlertCard';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
+import { wallpaperSource } from '../utils/HomeWallpaper';
 import { AppBackground } from '../components/AppBackground';
 import {
   RoomCandidate,
@@ -144,11 +147,11 @@ struct HomePage {
     return this.fontWeightMode === 'custom' ? this.fontWeightValue : 400;
   }
 
-  private textPrimaryColor(): string {
+  private textPrimaryColor(): ResourceColor {
     return HwColor.textPrimary;
   }
 
-  private textSecondaryColor(): string {
+  private textSecondaryColor(): ResourceColor {
     return HwColor.textSecondary;
   }
   @Provide('pageInfos') pageInfos: NavPathStack = new NavPathStack();
@@ -210,6 +213,7 @@ struct HomePage {
   @State quickPowerVersion: number = 0;
   private quickPowerProps: Map<string, AlertPropertyInfo> = new Map();
   @State quickPending: string[] = [];
+  @State routerReadings: Record<string, RouterStatus> = {};
   private confirmedPower: Set<string> = new Set();
   private quickReadVersion: Map<string, number> = new Map();
   private unsubscribePower?: () => void;
@@ -218,7 +222,14 @@ struct HomePage {
   @State roomDragDx: number = 0;
   private roomDragConsumed: number = 0;
   private roomChipWidths: Map<string, number> = new Map();
-  @State filteredCards: HomeCard[] = [];
+  @StorageProp('homeWallpapers') homeWallpapers: Record<string, string> = {};
+  @StorageProp('homeLayout') @Watch('onLayoutChanged') homeLayout: string = 'classic';
+  @StorageProp('tankLargeCard') @Watch('updateFilteredDevices') tankLargeCard: boolean = false;
+  @State sections: HomeSections = homeSections([], false, false);
+  @State offlineExpanded: boolean = false;
+  @State offlineOnly: boolean = false;
+  private sceneFilterTop: number = 0;
+  @State sceneFilterOffset: number = 0;
   @StorageProp('homeSwitchVersion') @Watch('onHomeSwitchChanged') homeSwitchVersion: number = 0;
   private splitChannels: Map<string, SwitchChannel[]> = new Map();
   private refreshKeysPending: boolean = false;
@@ -231,7 +242,9 @@ struct HomePage {
   @State nameOverrides: Record<string, string> = {};
   @State deviceSortMode: string = 'smart';
   @State showRenameSheet: boolean = false;
-  @State renameDid: string = '';
+  @StorageProp('deviceNameVersion') @Watch('onDeviceNamesChanged') deviceNameVersion: number = 0;
+  @State renameChannel: boolean = false;
+  @State renameKey: string = '';
   @State renameValue: string = '';
   private pendingDeviceDid: string = '';
   private infoRefreshTimer: number = -1;
@@ -725,7 +738,7 @@ struct HomePage {
   }
 
   private hasQuickSwitch(card: HomeCard): boolean {
-    return card.device.online && switchTarget(card, this.quickPowerProps.get(card.device.did)) !== undefined;
+    return card.device.online && !isRouterDevice(card.device) && switchTarget(card, this.quickPowerProps.get(card.device.did)) !== undefined;
   }
 
   private anyKeyOn(device: XiaomiDevice): boolean {
@@ -795,7 +808,7 @@ struct HomePage {
         } else {
           onlineDevices.push(device);
         }
-        if (needsChannels || (device.online && !this.quickPowerProps.has(device.did) && !this.isRouterDevice(device))) {
+        if (needsChannels || (device.online && !this.quickPowerProps.has(device.did) && !isRouterDevice(device))) {
           needSpec.push(device);
         }
       }
@@ -1380,6 +1393,7 @@ struct HomePage {
       return;
     }
     try {
+      this.pageInfos.clear();
       this.tabsController.changeIndex(tab);
     } catch (_err) {
     }
@@ -1470,6 +1484,7 @@ struct HomePage {
 
   private rebuildVisibleDevices(): void {
     this.allVisibleDevices = DeviceRemovalStore.filter(this.familyDevices);
+    AppStorage.setOrCreate('homeHasTank', this.allVisibleDevices.some(isTank));
     this.syncSplitSelection();
     this.rebuildRoomChips();
     if (this.selectedRoomKey !== ROOM_ALL_KEY && this.findChip(this.selectedRoomKey) === null) {
@@ -1515,6 +1530,9 @@ struct HomePage {
       return;
     }
     this.homeSwitchInFlight = true;
+    AppStorage.setOrCreate('homeHasTank', false);
+    this.offlineOnly = false;
+    this.offlineExpanded = false;
     this.cloudMessages = [];
     this.cloudMessageError = '';
     this.unreadMessageIds = [];
@@ -1557,6 +1575,20 @@ struct HomePage {
     FeedbackLogService.recordOperation('UI', '退出登录');
     await xiaomiDataService.clearSession();
     this.getUIContext().getRouter().replaceUrl({ url: 'pages/LoginPage' });
+  }
+
+  private async loadRouterReading(device: XiaomiDevice, context: common.UIAbilityContext): Promise<void> {
+    if (device.did.startsWith('miwifi.')) return;
+    try {
+      const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+      const targets = routerMetrics(spec, device.did);
+      if (!targets.length) return;
+      const controller = await xiaomiDataService.getDeviceController();
+      const results = await controller.getProperties(device.did, targets);
+      this.routerReadings[device.did] = routerStatus(targets, results);
+    } catch {
+      this.routerReadings[device.did] = {};
+    }
   }
 
   async loadInfoData(silent: boolean = false): Promise<void> {
@@ -1604,6 +1636,10 @@ struct HomePage {
       for (let i = 0; i < familyDevices.length; i++) {
         const device = familyDevices[i];
         if (!device.online) {
+          continue;
+        }
+        if (isRouterDevice(device)) {
+          this.loadRouterReading(device, context);
           continue;
         }
         if (this.isDeviceExcluded(device.did)) {
@@ -2277,39 +2313,37 @@ struct HomePage {
     });
   }
 
-  private openRenameSheet(did: string): void {
-    this.renameDid = did;
-    let current = '';
-    for (let i = 0; i < this.allVisibleDevices.length; i++) {
-      if (this.allVisibleDevices[i].did === did) {
-        current = this.homeDisplayName(this.allVisibleDevices[i]);
-        break;
-      }
-    }
-    this.renameValue = current;
+  private onDeviceNamesChanged(): void {
+    this.nameOverrides = DeviceOverrideStore.loadNameOverrides();
+    this.applyDeviceVisibility();
+  }
+
+  private openRenameSheet(card: HomeCard): void {
+    this.renameChannel = card.channel !== undefined;
+    this.renameKey = card.channel ? card.key : card.device.did;
+    this.renameValue = card.channel ? (this.nameOverrides[card.key] ?? '') : this.homeDisplayName(card.device);
     this.showRenameSheet = true;
   }
 
   private saveDeviceRename(): void {
-    const did = this.renameDid;
-    if (did.length === 0) {
-      this.showRenameSheet = false;
-      return;
-    }
-    const trimmed = this.renameValue.trim();
-    if (trimmed.length === 0) {
+    const name = this.renameValue.trim();
+    if (!name && !this.renameChannel) {
       this.getUIContext().getPromptAction().showToast({ message: '设备名称不能为空' });
       return;
     }
-    DeviceOverrideStore.setNameOverride(did, trimmed);
-    this.nameOverrides = DeviceOverrideStore.loadNameOverrides();
+    if (this.renameChannel && name === (this.nameOverrides[this.renameKey] ?? '')) {
+      this.showRenameSheet = false;
+      return;
+    }
+    const changes: Record<string, string> = {};
+    changes[this.renameKey] = name;
+    DeviceOverrideStore.setNameOverrides(changes);
     this.showRenameSheet = false;
-    this.applyDeviceVisibility();
-    this.getUIContext().getPromptAction().showToast({ message: '已重命名' });
+    this.getUIContext().getPromptAction().showToast({ message: name ? '已重命名' : '已恢复默认名称' });
   }
 
   @Builder
-  deviceContextMenu(device: XiaomiDevice) {
+  deviceContextMenu(device: XiaomiDevice, card: HomeCard) {
     Menu() {
       MenuItem({
         content: this.isFavoriteDevice(device.did) ? '取消收藏' : '收藏',
@@ -2319,11 +2353,11 @@ struct HomePage {
           this.toggleDeviceFavorite(device.did);
         })
       MenuItem({
-        content: '重命名',
+        content: card.channel ? '重命名按键' : '重命名',
         symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.square_and_pencil'))
       })
         .onClick(() => {
-          this.openRenameSheet(device.did);
+          this.openRenameSheet(card);
         })
       MenuItem({
         content: '设备详情',
@@ -2339,7 +2373,7 @@ struct HomePage {
   renameDeviceSheet() {
     Column({ space: 0 }) {
       Row({ space: 12 }) {
-        Text('重命名设备')
+        Text(this.renameChannel ? '重命名按键' : '重命名设备')
           .fontFamily(this.appFontFamily('重命名设备'))
           .fontWeight(this.appFontWeight())
           .fontSize(16)
@@ -2363,12 +2397,12 @@ struct HomePage {
       Scroll() {
         Column({ space: 14 }) {
           Column({ space: 8 }) {
-            Text('设备名称')
+            Text(this.renameChannel ? '按键名称' : '设备名称')
               .fontFamily(this.appFontFamily('设备名称'))
               .fontWeight(this.appFontWeight())
               .fontSize(14)
               .fontColor(MijiaOverviewCardText)
-            TextInput({ text: this.renameValue, placeholder: '输入新的设备名称' })
+            TextInput({ text: this.renameValue, placeholder: this.renameChannel ? '留空恢复默认名称' : '输入新的设备名称' })
               .width('100%')
               .height(44)
               .fontSize(15)
@@ -2534,7 +2568,21 @@ struct HomePage {
     this.roomChips = this.sortRoomChipsByPreference(chips);
   }
 
+  private cardLocation(device: XiaomiDevice): string {
+    const label = this.deviceLocation(device);
+    if (label || this.homeLayout === 'classic') return label || '未分配房间';
+    const room = this.roomChips.find(chip => chip.key !== ROOM_UNROOMED_KEY && chip.dids.includes(device.did));
+    return room?.name || '未分配房间';
+  }
+
+  private onLayoutChanged(): void {
+    this.offlineExpanded = false;
+    this.sceneFilterOffset = 0;
+    this.updateFilteredDevices();
+  }
+
   private updateFilteredDevices(): void {
+    if (this.homeLayout !== 'scenes' || this.hideOfflineDevices) this.offlineOnly = false;
     const keyword = this.searchKeyword.trim().toLowerCase();
     let base: XiaomiDevice[] = this.devices;
     if (this.selectedRoomKey !== ROOM_ACTIVE_KEY && this.selectedRoomKey !== ROOM_ALL_KEY) {
@@ -2551,25 +2599,30 @@ struct HomePage {
     }
     const next: HomeCard[] = [];
     for (const device of base) {
+      if (this.offlineOnly && device.online) continue;
       for (const card of this.cardsFor(device)) {
         if (this.selectedRoomKey === ROOM_ACTIVE_KEY && (!device.online || !this.quickPowerStates[card.key])) continue;
         if (!keyword || this.cardName(card).toLowerCase().includes(keyword) ||
+          this.homeDisplayName(device).toLowerCase().includes(keyword) ||
           device.name.toLowerCase().includes(keyword) || device.model.toLowerCase().includes(keyword) ||
+          (this.homeLayout !== 'classic' && (this.cardLocation(device).toLowerCase().includes(keyword) ||
+            (isRouterDevice(device) && '路由器'.includes(keyword)))) ||
           this.localRoomTitleForDevice(device).toLowerCase().includes(keyword)) next.push(card);
       }
     }
-    this.filteredCards = next;
+    const featureInRoom = this.homeLayout === 'rooms' && this.tankLargeCard && next.some(card => isTank(card.device));
+    this.sections = homeSections(next, this.tankLargeCard,
+      (this.homeLayout === 'scenes' || featureInRoom) && !this.offlineOnly && !keyword);
   }
 
   private cardName(card: HomeCard): string {
-    const name = this.homeDisplayName(card.device);
-    return card.channel ? card.channel.label + ' · ' + name : name;
+    return homeCardName(card, this.nameOverrides);
   }
 
-  private selectRoom(key: string): void {
-    if (this.selectedRoomKey === key) {
-      return;
-    }
+  private selectRoom(key: string, offline: boolean = false): void {
+    if (this.selectedRoomKey === key && this.offlineOnly === offline) return;
+    this.offlineOnly = offline;
+    this.offlineExpanded = false;
     this.selectedRoomKey = key;
     FeedbackLogService.recordOperation('UI', `切换房间 ${key}`);
     this.updateFilteredDevices();
@@ -2638,6 +2691,13 @@ struct HomePage {
     return '我的';
   }
 
+  private tabTint(index: number): ResourceColor | undefined {
+    if (this.isWearable || this.isWideScreen || this.homeLayout === 'classic') return undefined;
+    const night = this.activeTab === 0 && this.isDarkMode;
+    if (this.activeTab === index) return night ? '#36CDFC' : HwColor.primary;
+    return night ? '#D2DDEB' : HwColor.textSecondary;
+  }
+
   @Builder
   tabIcon(index: number) {
     if (index === 0) {
@@ -2645,23 +2705,27 @@ struct HomePage {
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
+        .fillColor(this.tabTint(index))
     } else if (index === 1 && this.isWearable) {
       Image((this.activeTab === 1 || this.activeTab === 3)
         ? $r('app.media.ic_tab_mine_on') : $r('app.media.ic_tab_mine_off'))
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
+        .fillColor(this.tabTint(index))
     } else if (index === 1) {
       Image(this.activeTab === 1 ? $r('app.media.ic_tab_smart_on') : $r('app.media.ic_tab_smart_off'))
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
+        .fillColor(this.tabTint(index))
     } else if (index === 2) {
       Stack({ alignContent: Alignment.TopEnd }) {
         Image(this.activeTab === 2 ? $r('app.media.ic_tab_alert_on') : $r('app.media.ic_tab_alert_off'))
           .width(24)
           .height(24)
           .objectFit(ImageFit.Contain)
+        .fillColor(this.tabTint(index))
         if (this.cloudMessages.length > 0 && this.activeTab !== 2) {
           Circle()
             .width(8)
@@ -2675,6 +2739,7 @@ struct HomePage {
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
+        .fillColor(this.tabTint(index))
     }
   }
 
@@ -2686,7 +2751,7 @@ struct HomePage {
         .fontFamily(this.appFontFamily(this.tabLabel(index)))
         .fontWeight(this.appFontWeight())
         .fontSize(12)
-        .fontColor(this.activeTab === index ? HwColor.primary : this.textSecondaryColor())
+        .fontColor(this.tabTint(index) ?? (this.activeTab === index ? HwColor.primary : this.textSecondaryColor()))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
@@ -2774,11 +2839,18 @@ struct HomePage {
   }
 
   private useLightHomeHeaderText(): boolean {
-    return !this.hasCustomBackground() || this.isDarkMode;
+    return this.homeLayout !== 'classic' || !!this.homeWallpapers['classic'] || !this.hasCustomBackground() || this.isDarkMode;
   }
 
-  private isRouterDevice(device: XiaomiDevice): boolean {
-    return device.model.includes('router') || device.name.includes('路由');
+  private roomPhotoHeight(): number {
+    if (this.showHomeSearch) return 0;
+    return Math.min(this.sections.featured.length ? 152 : 174, this.screenWidthVp * 0.45);
+  }
+
+  private homeHeaderHeight(): number {
+    if (this.homeLayout === 'rooms') return this.statusBarHeight + 114 + this.roomPhotoHeight();
+    if (this.homeLayout === 'scenes') return this.statusBarHeight + 62;
+    return this.statusBarHeight + (this.roomChips.length > 1 ? 104 : 62);
   }
 
   @Builder
@@ -2786,18 +2858,19 @@ struct HomePage {
     Column({ space: 5 }) {
       Text(chip.name)
         .fontFamily(this.appFontFamily(chip.name))
-        .fontWeight(this.selectedRoomKey === chip.key ? FontWeight.Medium : FontWeight.Normal)
-        .fontSize(15)
+        .fontWeight(this.selectedRoomKey === chip.key && this.homeLayout === 'rooms' ? FontWeight.Bold :
+          (this.selectedRoomKey === chip.key ? FontWeight.Medium : FontWeight.Normal))
+        .fontSize(this.homeLayout === 'rooms' ? 17 : 15)
         .fontColor(this.selectedRoomKey === chip.key
-          ? (this.useLightHomeHeaderText() ? Color.White : HwColor.primary)
-          : (this.useLightHomeHeaderText() ? '#EBFFFFFF' : HwColor.textSecondary))
+          ? ((this.homeLayout === 'classic' && this.useLightHomeHeaderText()) ? Color.White : HwColor.primary)
+          : ((this.homeLayout === 'classic' && this.useLightHomeHeaderText()) ? '#EBFFFFFF' : HwColor.textSecondary))
         .maxLines(1)
       Row()
-        .width(20)
+        .width(this.homeLayout === 'rooms' ? 35 : 20)
         .height(3)
         .borderRadius(2)
         .backgroundColor(this.selectedRoomKey === chip.key
-          ? (this.useLightHomeHeaderText() ? Color.White : HwColor.primary)
+          ? ((this.homeLayout === 'classic' && this.useLightHomeHeaderText()) ? Color.White : HwColor.primary)
           : Color.Transparent)
     }
     .height(36)
@@ -2943,7 +3016,9 @@ struct HomePage {
   roomChipBar() {
     Scroll() {
       Row({ space: 18 }) {
-        ForEach(this.roomChips, (chip: RoomChip) => {
+        ForEach(this.homeLayout === 'rooms' ?
+          this.roomChips.filter(chip => chip.key !== ROOM_ACTIVE_KEY).concat(this.roomChips.filter(chip => chip.key === ROOM_ACTIVE_KEY)) :
+          this.roomChips, (chip: RoomChip) => {
           this.roomChip(chip)
         }, (chip: RoomChip) => chip.key)
       }
@@ -2990,11 +3065,14 @@ struct HomePage {
         .width(36)
         .height(36)
         .borderRadius(18)
-        .backgroundColor(this.useLightHomeHeaderText()
+        .backgroundColor(this.homeLayout !== 'classic' ? Color.Transparent : this.useLightHomeHeaderText()
           ? (this.showHomeSearch ? '#40FFFFFF' : '#24FFFFFF')
           : (this.showHomeSearch ? '#22000000' : '#12000000'))
         .onClick(() => {
           this.showHomeSearch = !this.showHomeSearch;
+          if (this.showHomeSearch && this.homeLayout !== 'classic') {
+            this.homeScroller.scrollEdge(Edge.Top);
+          }
           if (!this.showHomeSearch && this.searchKeyword.length > 0) {
             this.searchKeyword = '';
             this.updateFilteredDevices();
@@ -3002,35 +3080,54 @@ struct HomePage {
         })
 
         Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.line_3_horizontal'))
-            .fontSize(18)
-            .fontColor([this.useLightHomeHeaderText() ? Color.White : HwColor.textPrimary])
+          if (this.homeLayout === 'scenes') {
+            Column({ space: 4 }) {
+              ForEach([0, 1, 2], (item: number) => {
+                Row().width(3).height(3).borderRadius(2).backgroundColor(Color.White)
+              })
+            }.accessibilityText('设备排序')
+          } else {
+            SymbolGlyph(this.homeLayout === 'rooms' ? $r('sys.symbol.square_grid_2x2') : $r('sys.symbol.line_3_horizontal'))
+              .fontSize(18)
+              .fontColor([this.useLightHomeHeaderText() ? Color.White : HwColor.textPrimary])
+          }
         }
         .width(36)
         .height(36)
         .borderRadius(18)
-        .backgroundColor(this.useLightHomeHeaderText() ? '#24FFFFFF' : '#12000000')
+        .backgroundColor(this.homeLayout !== 'classic' ? Color.Transparent : this.useLightHomeHeaderText() ? '#24FFFFFF' : '#12000000')
         .bindMenu(this.deviceSortMenu())
       }
       .width('100%')
       .height(48)
-      .padding({ left: 20, right: 20 })
+      .padding({ left: 20, right: this.homeLayout === 'classic' ? 20 : 12 })
       .alignItems(VerticalAlign.Center)
 
-      if (this.roomChips.length > 1) {
+      if (this.homeLayout === 'rooms' && !this.showHomeSearch) {
+        Column({ space: 2 }) {
+          Text(this.findChip(this.selectedRoomKey)?.name ?? '全屋')
+            .fontSize(31).fontColor(Color.White).fontWeight(FontWeight.Bold)
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.sections.deviceCount + ' 台设备').fontSize(14).fontColor(Color.White)
+        }
+        .alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.End)
+        .width('100%').height(this.roomPhotoHeight()).padding({ left: 22, bottom: 18, right: 20 })
+      }
+      if (this.homeLayout !== 'scenes' && this.roomChips.length > 1) {
         this.roomChipBar()
       }
     }
     .width('100%')
     .linearGradient({
       angle: 180,
-      colors: this.hasCustomBackground()
+      colors: this.homeLayout !== 'classic' || this.homeWallpapers['classic'] ? [[Color.Transparent, 0], [Color.Transparent, 1]] :
+        this.hasCustomBackground()
         ? (this.isDarkMode ? [['#660C1117', 0.0], ['#000C1117', 1.0]] : [['#33F6F9FC', 0.0], ['#00F6F9FC', 1.0]])
         : (this.isDarkMode
           ? [['#FA0E1E30', 0.0], ['#E6112338', 0.78], ['#0014283F', 1.0]]
           : [['#FA346D9F', 0.0], ['#F2447BA8', 0.78], ['#006BA8D9', 1.0]])
     })
-    .height(this.statusBarHeight + (this.roomChips.length > 1 ? 104 : 62))
+    .height(this.homeHeaderHeight())
     .padding({ top: this.statusBarHeight + 6, bottom: 4 })
   }
 
@@ -3073,7 +3170,7 @@ struct HomePage {
     if (text.includes('curtain') || text.includes('窗帘')) {
       return $r('app.media.ic_dev_curtain');
     }
-    if (text.includes('router') || text.includes('路由')) {
+    if (isRouterDevice(device)) {
       return $r('app.media.ic_dev_router');
     }
     if (text.includes('sensor') || text.includes('传感器') || text.includes('感应')) {
@@ -3119,7 +3216,7 @@ struct HomePage {
     if (text.includes('socket') || text.includes('plug') || text.includes('插座') || text.includes('排插')) {
       return $r('sys.symbol.power');
     }
-    if (text.includes('router') || text.includes('路由')) {
+    if (isRouterDevice(device)) {
       return $r('sys.symbol.wifi_router');
     }
     if (text.includes('washer') || text.includes('洗衣') || text.includes('烘干')) {
@@ -3388,7 +3485,147 @@ struct HomePage {
     return this.hasOverviewMetric(this.temperatureRangeText) ||
       this.hasOverviewMetric(this.humidityRangeText) ||
       this.hasOverviewMetric(this.pm25RangeText) ||
-      this.onDeviceCount > 0;
+      (this.homeLayout !== 'scenes' && this.onDeviceCount > 0);
+  }
+
+  private sceneRoomMenu(): MenuElement[] {
+    return this.roomChips.filter(chip => chip.key !== ROOM_ACTIVE_KEY).map((chip: RoomChip): MenuElement => {
+      return {
+        value: (chip.key === this.selectedRoomKey && !this.offlineOnly ? '✓ ' : '') + chip.name,
+        action: () => this.selectRoom(chip.key)
+      };
+    });
+  }
+
+  private sceneFilterTitle(key: string, offline: boolean): string {
+    if (offline) return '离线 ' + this.devices.filter(device => !device.online).length;
+    if (key === ROOM_ACTIVE_KEY) {
+      return '开启中 ' + this.devices.filter(device => device.online &&
+        this.cardsFor(device).some(card => this.quickPowerStates[card.key])).length;
+    }
+    return '全部设备';
+  }
+
+  @Builder
+  sceneFilter(key: string, offline: boolean) {
+    Column({ space: 8 }) {
+      Text(this.sceneFilterTitle(key, offline)).fontSize(15).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontWeight(this.selectedRoomKey === key && this.offlineOnly === offline ? FontWeight.Bold : FontWeight.Normal)
+        .fontColor(this.selectedRoomKey === key && this.offlineOnly === offline ? HwColor.textPrimary : HwColor.textSecondary)
+      Row().width(35).height(3).borderRadius(2)
+        .backgroundColor(this.selectedRoomKey === key && this.offlineOnly === offline ? '#21C2FE' : Color.Transparent)
+    }
+    .height(44).justifyContent(FlexAlign.End).flexShrink(1)
+    .onClick(() => this.selectRoom(key, offline))
+  }
+
+  @Builder
+  sceneFilters() {
+    Row({ space: 22 }) {
+      this.sceneFilter(ROOM_ALL_KEY, false)
+      this.sceneFilter(ROOM_ACTIVE_KEY, false)
+      if (!this.hideOfflineDevices) {
+        this.sceneFilter(ROOM_ALL_KEY, true)
+      }
+      Blank().layoutWeight(1)
+      Row({ space: 3 }) {
+        if (this.selectedRoomKey !== ROOM_ALL_KEY && this.selectedRoomKey !== ROOM_ACTIVE_KEY) {
+          Text(this.findChip(this.selectedRoomKey)?.name ?? '').fontColor(HwColor.accentText)
+            .fontSize(13).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 60 })
+        }
+        SymbolGlyph($r('sys.symbol.funnel')).fontSize(18).fontColor([HwColor.textPrimary])
+      }.height(44).padding({ left: 4, right: 5 }).accessibilityText('筛选房间')
+      .bindMenu(this.sceneRoomMenu())
+    }
+    .width('100%').padding({ left: 6 })
+    .border({ width: { bottom: 0.5 }, color: this.isDarkMode ? '#24FFFFFF' : '#12000000' })
+    .backgroundColor(this.isDarkMode ? '#020E1C' : HwColor.surface)
+    .onAreaChange((_old: Area, area: Area) => {
+      this.sceneFilterTop = Number(area.position.y);
+    })
+    .translate({ y: this.sceneFilterOffset }).zIndex(1)
+  }
+
+  private nightScene(name: string): boolean {
+    return name.includes('晚') || name.includes('睡') || name.includes('夜');
+  }
+
+  @Builder
+  largeScene(name: string, run: () => void, local?: LocalScene) {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      if (this.homeLayout === 'scenes') {
+        Image(wallpaperSource(this.nightScene(name) ? 'moon' : 'sunset', 'scenes', this.isDarkMode))
+          .width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityLevel('no')
+      } else {
+        Column().width('100%').height('100%')
+          .linearGradient({ angle: 120, colors: !this.isDarkMode ?
+            (this.nightScene(name) ? [['#4384B4', 0], ['#2C6599', 1]] : [['#B87344', 0], ['#965434', 1]]) : this.nightScene(name) ?
+            [['#23456A', 0], ['#0B2036', 1]] : [['#764E34', 0], ['#182536', 1]] })
+      }
+      Row({ space: 10 }) {
+        if (this.homeLayout === 'rooms') {
+          SymbolGlyph(this.nightScene(name) ? $r('sys.symbol.moon_fill') : $r('sys.symbol.house'))
+            .fontSize(21).fontColor([Color.White])
+        }
+        Text(name).fontFamily(this.appFontFamily(name)).fontSize(this.homeLayout === 'rooms' ? 14 : 16)
+          .fontWeight(FontWeight.Medium).fontColor(Color.White).maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+      }
+      .width('100%').height('100%').alignItems(this.homeLayout === 'rooms' ? VerticalAlign.Center : VerticalAlign.Bottom)
+      .padding({ left: 14, right: 46, bottom: this.homeLayout === 'rooms' ? 0 : 15 })
+      .linearGradient({ angle: 180, colors: this.homeLayout === 'rooms' ? [[Color.Transparent, 0], [Color.Transparent, 1]] :
+        [['#0004182C', 0.35], [this.isDarkMode ? '#F004182C' : '#CC153147', 1]] })
+      .onClick(() => {
+        if (local) {
+          this.getUIContext().showAlertDialog({
+            title: name,
+            message: local.actions.map(action => action.deviceName + ' · ' + action.label +
+              ' ' + (action.valueText || String(action.value))).join('\n'),
+            confirm: { value: '关闭', action: () => {} }
+          });
+        } else {
+          run();
+        }
+      })
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([Color.White])
+      }.width(26).height(26).padding(0).backgroundColor('#40FFFFFF').margin({ right: 11, bottom: this.homeLayout === 'rooms' ? 14 : 12 })
+      .responseRegion({ x: -11, y: -11, width: 48, height: 48 })
+      .accessibilityText('执行场景，' + name)
+      .onClick(() => {
+        Haptic.soft();
+        run();
+      })
+    }
+    .width(Math.min(260, Math.max(135, (this.screenWidthVp - 36) / 2)))
+    .height(this.homeLayout === 'rooms' ? 54 : Math.min(178, Math.max(96, (this.screenWidthVp - 36) / 2.9)))
+    .borderRadius(16).clip(true).border({ width: 0.5, color: '#28FFFFFF' })
+  }
+
+  @Builder
+  largeSceneStrip() {
+    if (this.homeManualScenes().length > 0 || this.localScenes.length > 0) {
+      if (this.homeLayout === 'scenes') {
+        Row() {
+          Text('常用场景').fontSize(18).fontWeight(FontWeight.Bold).fontColor(HwColor.textPrimary)
+          Blank().layoutWeight(1)
+          Row({ space: 4 }) {
+            Text('全部').fontSize(13).fontColor(HwColor.textSecondary)
+            SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(12).fontColor([HwColor.textSecondary])
+          }.height(36).onClick(() => { this.tabsController.changeIndex(1); })
+        }.width('100%').padding({ left: 6, right: 4 }).margin({ top: 4 })
+      }
+      Scroll() {
+        Row({ space: 8 }) {
+          ForEach(this.homeManualScenes(), (scene: XiaomiScene) => {
+            this.largeScene(scene.name, () => this.runSceneById(scene))
+          }, (scene: XiaomiScene) => scene.sceneId + '_' + scene.name)
+          ForEach(this.localScenes, (scene: LocalScene) => {
+            this.largeScene(scene.name, () => this.execLocalScene(scene), scene)
+          }, (scene: LocalScene) => scene.sceneId + '_' + scene.name)
+        }
+      }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+    }
   }
 
   @Builder
@@ -3493,11 +3730,13 @@ struct HomePage {
   }
 
   @Builder
-  deviceGridCard(device: XiaomiDevice, card: HomeCard) {
+  deviceGridCard(device: XiaomiDevice, card: HomeCard, appearance: string) {
     Column() {
       HomeDeviceCard({
+        appearance: appearance,
+        router: isRouterDevice(device),
         displayName: this.cardName(card),
-        locationText: this.deviceLocation(device) || '未分配房间',
+        locationText: this.cardLocation(device),
         statusText: this.quickStatus(card),
         showStatus: !device.online || (this.quickPowerVersion >= 0 && this.hasQuickSwitch(card)),
         iconUrl: this.deviceIconVersion >= 0 ? this.resolvedDeviceIcon(device) : '',
@@ -3505,7 +3744,8 @@ struct HomePage {
         online: device.online,
         isFavorite: this.isFavoriteDevice(device.did),
         hasQuickSwitch: this.quickPowerVersion >= 0 && this.hasQuickSwitch(card),
-        isPowerKnown: this.quickPowerStates[card.key] !== undefined,
+        routerReading: device.online ? this.routerReadings[device.did] : undefined,
+        isPowerKnown: this.quickPowerVersion >= 0 && this.quickPowerStates[card.key] !== undefined && this.confirmedPower.has(card.key),
         isPowerOn: this.quickPowerStates[card.key] === true,
         isPending: this.quickPending.includes(card.key),
         isDarkMode: this.isDarkMode,
@@ -3513,8 +3753,8 @@ struct HomePage {
         immersiveLightEnabled: this.immersiveLightEnabled,
         leftHandMode: this.smartHoldingEnabled && this.holdingHandSide === 'left',
         nameFontFamily: this.appFontFamily(this.cardName(card)),
-        textPrimaryColor: this.textPrimaryColor(),
-        textSecondaryColor: this.textSecondaryColor(),
+        textPrimaryColor: this.homeLayout === 'scenes' && this.isDarkMode ? '#F6F9FF' : this.textPrimaryColor(),
+        textSecondaryColor: this.homeLayout === 'scenes' && this.isDarkMode ? '#C4CEDB' : this.textSecondaryColor(),
         onOpen: () => {
           Haptic.soft();
           FeedbackLogService.recordOperation('UI', `点击设备 did=${device.did}`);
@@ -3526,12 +3766,12 @@ struct HomePage {
       })
     }
     .width('100%')
-    .bindContextMenu(this.deviceContextMenu(device), ResponseType.LongPress)
+    .bindContextMenu(this.deviceContextMenu(device, card), ResponseType.LongPress)
   }
 
   @Builder
   homeTabContent() {
-    Column({ space: 12 }) {
+    Column({ space: this.homeLayout === 'classic' ? 12 : 10 }) {
       Blank().height(this.isWideScreen ? 12 : (this.isWearable ? this.topOffset() : 4))
 
       if (this.showHomeSearch || this.searchKeyword.length > 0) {
@@ -3588,25 +3828,64 @@ struct HomePage {
           .fontSize(14)
           .fontColor(HwColor.primary)
       }
-      if (!this.loading && this.errorMessage.length === 0 && this.filteredCards.length === 0) {
-        Text(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备'))
-          .fontFamily(this.appFontFamily(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备')))
+      if (this.homeLayout === 'scenes') {
+        if (!this.searchKeyword.trim()) {
+          this.largeSceneStrip()
+        }
+        this.sceneFilters()
+      }
+
+      if (!this.loading && this.errorMessage.length === 0 && this.sections.deviceCount === 0) {
+        Text(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.offlineOnly ? '没有离线设备' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备')))
+          .fontFamily(this.appFontFamily(this.searchKeyword.trim().length > 0 ? '没有匹配的设备，换个关键词试试' : (this.offlineOnly ? '没有离线设备' : (this.selectedRoomKey === ROOM_ALL_KEY ? '没有设备' : '该房间暂无设备'))))
           .fontWeight(this.appFontWeight())
           .fontSize(14)
-          .fontColor(this.textSecondaryColor())
+          .fontColor(this.homeLayout === 'scenes' && this.isDarkMode ? '#BACADA' : this.textSecondaryColor())
           .width('100%')
           .textAlign(TextAlign.Center)
           .padding({ top: 24, bottom: 24 })
       }
 
+      if (this.homeLayout === 'rooms') {
+        this.featuredTanks()
+      }
       if (this.selectedRoomKey === ROOM_ALL_KEY && this.searchKeyword.trim().length === 0) {
-        this.homeSceneShortcutStrip()
+        if (this.homeLayout === 'classic') {
+          this.homeSceneShortcutStrip()
+        } else if (this.homeLayout === 'rooms' && this.sections.featured.length > 0) {
+          this.largeSceneStrip()
+        }
+      }
+      if (this.homeLayout !== 'rooms') {
+        this.featuredTanks()
       }
 
-      if (this.filteredCards.length > 0) {
-        this.homeDeviceGrid()
+      if (this.sections.regular.length > 0) {
+        if (this.homeLayout === 'classic') {
+          this.homeDeviceGrid()
+        } else {
+          if (this.homeLayout === 'rooms' && !this.sections.featured.length) {
+            Row() {
+              Text('设备').fontSize(18).fontWeight(FontWeight.Bold).fontColor(HwColor.textPrimary)
+              Blank().layoutWeight(1)
+              Row({ space: 6 }) {
+                Text(this.deviceSortMode === 'room' ? '按房间分组' : (this.deviceSortMode === 'name' ? '按名称' : '在线优先'))
+                  .fontSize(13).fontColor(HwColor.textSecondary)
+                SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(13).fontColor([HwColor.textSecondary])
+              }.height(36).bindMenu(this.deviceSortMenu())
+            }.width('100%').padding({ left: 6, right: 6 })
+          }
+          this.deviceRows(false)
+        }
       }
-      if (this.showOverviewCards && this.selectedRoomKey === ROOM_ALL_KEY &&
+      if (this.sections.offline.length > 0) {
+        this.offlineGroup()
+      }
+      if (this.homeLayout === 'rooms' && !this.sections.featured.length &&
+        this.selectedRoomKey === ROOM_ALL_KEY && !this.searchKeyword.trim()) {
+        this.largeSceneStrip()
+      }
+      if (this.showOverviewCards && !this.offlineOnly && this.selectedRoomKey === ROOM_ALL_KEY &&
         this.searchKeyword.trim().length === 0 && this.hasAnyOverviewCard()) {
         Flex({
           wrap: FlexWrap.Wrap,
@@ -3682,7 +3961,7 @@ struct HomePage {
             })
           }
 
-          if (this.onDeviceCount > 0) {
+          if (this.homeLayout !== 'scenes' && this.onDeviceCount > 0) {
             Column() {
               this.overviewCard({
                 title: '开启中',
@@ -3715,13 +3994,63 @@ struct HomePage {
     .constraintSize({
       maxWidth: this.isWideScreen ? MAX_CONTENT_WIDTH : '100%'
     })
-    .padding({ left: this.contentPadding(), right: this.contentPadding() })
+    .padding({ left: this.homeLayout === 'classic' ? this.contentPadding() : 14,
+      right: this.homeLayout === 'classic' ? this.contentPadding() : 14 })
     .bindSheet($$this.showRenameSheet, this.renameDeviceSheet(), {
       height: SheetSize.MEDIUM,
       dragBar: true,
       backgroundColor: MijiaSheetBackground,
       showClose: false
     })
+  }
+
+  private cardIdentity(card: HomeCard): string {
+    return `${card.key}_${card.device.online}_${card.device.name}_${card.device.roomId}_${card.device.roomName}`;
+  }
+
+  @Builder
+  featuredTanks() {
+    ForEach(this.sections.featured, (card: HomeCard) => {
+      this.deviceGridCard(card.device, card, 'tank')
+    }, (card: HomeCard) => this.cardIdentity(card))
+  }
+
+  @Builder
+  deviceRows(offline: boolean) {
+    Column() {
+      ForEach(offline ? this.sections.offline : this.sections.regular, (card: HomeCard, index: number) => {
+        if (index > 0) {
+          Divider().color(this.isDarkMode ? '#18FFFFFF' : '#12000000').margin({ left: 16, right: 16 })
+        }
+        this.deviceGridCard(card.device, card, this.homeLayout)
+      }, (card: HomeCard, index: number) => this.homeLayout + '_' + index + '_' + this.cardIdentity(card))
+    }
+    .width('100%').borderRadius(16).clip(true)
+    .linearGradient({ angle: 135, colors: this.isDarkMode
+      ? [['#17283B', 0], ['#0D1B2D', 1]] : [[HwColor.surface, 0], [HwColor.surface, 1]] })
+  }
+
+  @Builder
+  offlineGroup() {
+    Column() {
+      Row({ space: 10 }) {
+        ForEach(this.sections.offline.slice(0, 2), (card: HomeCard) => {
+          Image(this.resolvedDeviceIcon(card.device) || this.deviceFallbackIcon(card.device))
+            .width(36).height(36).objectFit(ImageFit.Contain)
+            .opacity(0.7).accessibilityLevel('no')
+        }, (card: HomeCard) => this.cardIdentity(card))
+        Text(this.sections.offlineCount + ' 台离线设备').fontSize(14)
+          .fontColor(this.isDarkMode ? Color.White : HwColor.textPrimary).layoutWeight(1)
+        SymbolGlyph(this.offlineExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+          .fontSize(16).fontColor([this.isDarkMode ? '#C4CEDB' : HwColor.textSecondary])
+      }
+      .width('100%').height(64).padding({ left: 16, right: 16 })
+      .onClick(() => { this.offlineExpanded = !this.offlineExpanded; })
+      if (this.offlineExpanded) {
+        this.deviceRows(true)
+      }
+    }.width('100%').borderRadius(16).linearGradient({ angle: 135, colors: this.isDarkMode
+      ? [['#17283B', 0], ['#0D1B2D', 1]] : [[HwColor.surface, 0], [HwColor.surface, 1]] })
   }
 
   @Builder
@@ -3731,13 +4060,13 @@ struct HomePage {
       justifyContent: FlexAlign.SpaceBetween,
       alignItems: ItemAlign.Start
     }) {
-      ForEach(this.filteredCards, (card: HomeCard) => {
+      ForEach(this.sections.regular, (card: HomeCard) => {
         Column() {
-          this.deviceGridCard(card.device, card)
+          this.deviceGridCard(card.device, card, 'classic')
         }
         .width('48.5%')
         .margin({ bottom: 12 })
-      }, (card: HomeCard) => `${card.key}_${card.device.online}_${card.device.name}_${card.device.roomId}_${card.device.roomName}`)
+      }, (card: HomeCard) => this.cardIdentity(card))
     }
     .width('100%')
   }
@@ -5093,7 +5422,40 @@ struct HomePage {
   @Builder
   homePane() {
     Stack({ alignContent: Alignment.Top }) {
-      if (!this.hasCustomBackground()) {
+      if (this.homeWallpapers[this.homeLayout] && !this.isWearable && (this.homeLayout === 'classic' || this.isWideScreen)) {
+        Image(wallpaperSource(this.homeWallpapers[this.homeLayout], this.homeLayout, this.isDarkMode))
+          .width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityLevel('no')
+        Column().width('100%').height('100%')
+          .linearGradient({ angle: 180, colors: this.isDarkMode
+            ? [['#9E05111D', 0], ['#5905111D', 0.34], ['#B405111D', 1]]
+            : [['#92051221', 0], ['#63051221', 0.2], ['#16051221', 0.44], ['#60E8F2FF', 1]] })
+      } else if (this.homeLayout !== 'classic' && !this.isWearable) {
+        if (!this.hasCustomBackground() || this.homeLayout === 'scenes') {
+          Column().width('100%').height('100%')
+            .backgroundColor(this.isDarkMode ? '#020E1C' : HwColor.surface)
+        }
+        if (!this.isWideScreen) {
+          if (this.homeLayout === 'scenes') {
+            Stack({ alignContent: Alignment.Top }) {
+              Image(wallpaperSource(this.homeWallpapers['scenes'], 'scenes', this.isDarkMode))
+                .width('100%').height('100%').objectFit(ImageFit.Cover).accessibilityLevel('no')
+              Column().width('100%').height('100%')
+                .linearGradient({ angle: 180, colors: this.isDarkMode
+                  ? [['#66020E1C', 0], ['#44020E1C', 0.45], ['#020E1C', 1]]
+                  : [['#850B253D', 0], ['#550B253D', 0.32], ['#DBF5F8FC', 0.65], [HwColor.surface, 1]] })
+            }
+            .width('100%').height(this.statusBarHeight + 150).clip(true)
+          } else {
+            Image(wallpaperSource(this.homeWallpapers['rooms'], 'rooms', this.isDarkMode))
+              .width('100%').height(this.homeHeaderHeight() - 48).objectFit(ImageFit.Cover).accessibilityLevel('no')
+            Column().width('100%').height(this.homeHeaderHeight() - 48)
+              .linearGradient({ angle: 180, colors: this.isDarkMode && this.homeWallpapers['rooms']?.startsWith('file://')
+                ? [['#AA071420', 0], ['#55071420', 0.46], ['#BB071420', 1]] : this.homeWallpapers['rooms']
+                ? [['#88071420', 0], ['#10071420', 0.46], ['#A4071420', 1]]
+                : [['#44071420', 0], ['#00071420', 0.43], ['#87071420', 1]] })
+          }
+        }
+      } else if (!this.hasCustomBackground()) {
         Column()
           .width('100%')
           .height('100%')
@@ -5110,7 +5472,7 @@ struct HomePage {
           if (this.isWideScreen) {
             Blank().height(56 + this.statusBarHeight)
           } else {
-            Blank().height(this.statusBarHeight + (this.roomChips.length > 1 ? 104 : 62))
+            Blank().height(this.homeHeaderHeight())
           }
         }
         Refresh({ refreshing: $$this.homeRefreshing, offset: 48, builder: this.homeRefreshHeader() }) {
@@ -5120,6 +5482,11 @@ struct HomePage {
             }
             .width('100%')
           }
+          .onDidScroll(() => {
+            if (this.homeLayout === 'scenes') {
+              this.sceneFilterOffset = Math.max(0, this.homeScroller.currentOffset().yOffset - this.sceneFilterTop);
+            }
+          })
           .width('100%')
           .height('100%')
           .align(this.cardsFromTop ? Alignment.Top : Alignment.Center)
@@ -5430,6 +5797,23 @@ struct HomePage {
       )
     } else if (this.isWearable) {
       this.wearableContent()
+    } else if (this.homeLayout !== 'classic') {
+      HdsTabs({
+        controller: this.tabsController,
+        index: this.activeTab
+      }) {
+        TabContent() { this.homePane() }.tabBar(this.tabItem(0))
+        TabContent() { this.smartPane() }.tabBar(this.tabItem(1))
+        TabContent() { this.alertPane() }.tabBar(this.tabItem(2))
+        TabContent() { this.minePane() }.tabBar(this.tabItem(3))
+      }
+      .width('100%').height('100%').padding({ bottom: this.navigationBarHeight })
+      .barPosition(BarPosition.End).vertical(false).barOverlap(false)
+      .barHeight(56).scrollable(false)
+      .backgroundColor(this.activeTab === 0 && this.isDarkMode ? '#071422' : HwColor.surface)
+      .barBackgroundColor(this.activeTab === 0 && this.isDarkMode ? '#071422' : HwColor.surface)
+      .animationDuration(this.homeSmoothSwitch ? 300 : 0)
+      .onSelected((index: number) => { this.onTabSelected(index); })
     } else {
       HdsTabs({
         controller: this.tabsController,
@@ -5486,6 +5870,10 @@ struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.isDarkMode ? HwColor.backgroundDark : HwColor.background)
+    .systemBarStyle((this.homeLayout !== 'classic' || this.homeWallpapers['classic']) && this.activeTab === 0 && !this.isWideScreen
+      ? { statusBarContentColor: '#FFFFFF' } : undefined,
+      (this.homeLayout !== 'classic' || this.homeWallpapers['classic']) && this.activeTab === 0 && !this.isWideScreen
+        ? { statusBarContentColor: '#FFFFFF' } : undefined)
     .mode(this.autoMultiColumn && !this.pcLayoutEnabled && this.screenWidthVp >= 840
       ? NavigationMode.Auto : NavigationMode.Stack)
     .titleBar({

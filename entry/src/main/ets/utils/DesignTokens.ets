@@ -14,15 +14,15 @@
  */
 
 export interface HwColorPalette {
-  primary: string;
+  primary: ResourceColor;
   solid: string;
-  accentText: string;
-  accentFill: string;
-  background: string;
+  accentText: ResourceColor;
+  accentFill: ResourceColor;
+  background: ResourceColor;
   backgroundDark: string;
-  surface: string;
-  textPrimary: string;
-  textSecondary: string;
+  surface: ResourceColor;
+  textPrimary: ResourceColor;
+  textSecondary: ResourceColor;
   danger: string;
   online: string;
 }
@@ -33,15 +33,15 @@ export const HwHomeCardLight: string = '#DEFFFFFF';
 export const HwHomeCardDark: string = '#CC1C2632';
 
 export const HwColor: HwColorPalette = {
-  primary: '#19A7E8',
+  primary: $r('app.color.zhiju_primary'),
   solid: '#0675A6',
-  accentText: '#006797',
-  accentFill: '#E6F6FE',
-  background: '#F5F7FA',
+  accentText: $r('app.color.zhiju_accent_text'),
+  accentFill: $r('app.color.zhiju_accent_fill'),
+  background: $r('app.color.zhiju_background'),
   backgroundDark: '#11161C',
-  surface: HwSurfaceLight,
-  textPrimary: '#181C24',
-  textSecondary: '#626E80',
+  surface: $r('app.color.zhiju_surface'),
+  textPrimary: $r('app.color.zhiju_text_primary'),
+  textSecondary: $r('app.color.zhiju_text_secondary'),
   danger: '#E5484D',
   online: '#19A7E8'
 };
@@ -50,47 +50,20 @@ export const HwColor: HwColorPalette = {
 export const MijiaHeaderGradient: string[] = ['#4A8CC7', '#6BA9DB', '#93C4E8'];
 export const MijiaHeaderGradientDark: string[] = ['#0E1E30', '#13273D', '#111923'];
 
-/** 通用内容卡（随浅/深色主题切换：白卡 / 深灰卡） */
-export let MijiaOverviewCard: string = '#FFFFFF';
-export let MijiaOverviewCardPressed: string = '#EEF2F6';
-export let MijiaOverviewCardText: string = '#181C24';
-export let MijiaOverviewCardValue: string = '#19A7E8';
+// 用系统资源在原页面切换配色，避免缓存的文本和弹窗继续使用旧色值。
+export const MijiaOverviewCard: ResourceColor = HwColor.surface;
+export const MijiaOverviewCardPressed: ResourceColor = $r('app.color.zhiju_pressed');
+export const MijiaOverviewCardText: ResourceColor = HwColor.textPrimary;
+export const MijiaOverviewCardValue: ResourceColor = HwColor.primary;
+export const MijiaDarkSubText: ResourceColor = HwColor.textSecondary;
+export const MijiaSheetBackground: ResourceColor = $r('app.color.zhiju_sheet');
 
-/** 辅助副文颜色 */
-export let MijiaDarkSubText: string = '#626E80';
-
-/** 弹窗背景：浅灰白 / 深蓝灰 */
-export let MijiaSheetBackground: string = '#F5F7FA';
-
-/**
- * 应用主题：把暗/浅色值写入 DesignTokens 的可变 token。
- * 页面已普遍 @StorageProp('isDarkMode')，翻转该键会触发整页重建，
- * 重建时读取到的是这里写入的最新值。
- */
-export function applyAppTheme(isDark: boolean): void {
-  HwColor.accentText = isDark ? '#8CDAFF' : '#006797';
-  HwColor.accentFill = isDark ? '#1A3B4F' : '#E6F6FE';
-  HwColor.primary = isDark ? '#34B6F2' : '#19A7E8';
-  HwColor.background = isDark ? HwColor.backgroundDark : '#F5F7FA';
-  HwColor.surface = isDark ? HwSurfaceDark : HwSurfaceLight;
-  HwColor.textPrimary = isDark ? '#EEF3F8' : '#181C24';
-  HwColor.textSecondary = isDark ? '#A5B1C1' : '#626E80';
-  MijiaOverviewCard = isDark ? HwSurfaceDark : HwSurfaceLight;
-  MijiaOverviewCardPressed = isDark ? '#252E38' : '#EEF2F6';
-  MijiaOverviewCardText = isDark ? '#EEF3F8' : '#181C24';
-  MijiaOverviewCardValue = isDark ? '#34B6F2' : '#19A7E8';
-  MijiaDarkSubText = isDark ? '#A5B1C1' : '#626E80';
-  MijiaSheetBackground = isDark ? '#1A222B' : '#F5F7FA';
-  HwGlassCardColor.surface = isDark ? '#212B36' : '#EBF2F8';
-}
-
-/** 兼容旧引用（深色主题已回退，保留符号避免遗留编译失败） */
 export const MijiaSkyGradient: string[] = MijiaHeaderGradient;
-export const MijiaDarkCard: string = MijiaOverviewCard;
-export const MijiaDarkCardPressed: string = MijiaOverviewCardPressed;
-export const MijiaDarkCardText: string = MijiaOverviewCardText;
+export const MijiaDarkCard: ResourceColor = MijiaOverviewCard;
+export const MijiaDarkCardPressed: ResourceColor = MijiaOverviewCardPressed;
+export const MijiaDarkCardText: ResourceColor = MijiaOverviewCardText;
 export const MijiaDarkCardSub: string = '#A0AAB8';
-export const MijiaDarkCardIcon: string = MijiaOverviewCardValue;
+export const MijiaDarkCardIcon: ResourceColor = MijiaOverviewCardValue;
 export const MijiaWhiteCard: string = '#FFFFFF';
 export const MijiaWhiteCardText: string = '#1A1A1A';
 export const MijiaWhiteCardSub: string = '#7A8089';
@@ -137,11 +110,11 @@ export const HwSpace: HwSpaceScale = {
 };
 
 export interface HwGlassCardPalette {
-  surface: string;
+  surface: ResourceColor;
   border: string;
 }
 
 export const HwGlassCardColor: HwGlassCardPalette = {
-  surface: '#E8F0F8',
+  surface: $r('app.color.zhiju_glass'),
   border: '#1A3379B7'
 };

@@ -274,11 +274,11 @@ export struct PropertyControl {
       this.control.type === CapabilityControlType.VOLUME;
   }
 
-  private wideTextColor(): string {
+  private wideTextColor(): ResourceColor {
     return HwColor.textPrimary;
   }
 
-  private wideValueColor(): string {
+  private wideValueColor(): ResourceColor {
     return HwColor.primary;
   }
 

@@ -10,7 +10,8 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { formBindingData, formProvider } from '@kit.FormKit';
-import { ALL_HOMES_ID, XiaomiHome, XiaomiDevice, XiaomiScene } from '../models/XiaomiHomeModels';
+import { DataSourceState } from '../models/CacheState';
+import { isRouterDevice, ALL_HOMES_ID, XiaomiHome, XiaomiDevice, XiaomiScene } from '../models/XiaomiHomeModels';
 import { DevicePropertyParam } from '../controllers/DeviceTransport';
 import { xiaomiDataService } from './XiaomiDataService';
 import { snapshotDevices } from '../repositories/XiaomiHomeRepository';
@@ -117,6 +118,9 @@ interface StoredQuickPowerProp {
 
 export class WidgetSyncService {
   private static pendingSwitches: Set<string> = new Set<string>();
+  private static switchErrors: Map<string, string> = new Map();
+  private static powerReads: Set<string> = new Set();
+  private static refreshingForms: Set<string> = new Set();
   private static sensorRefresh: Promise<void> | null = null;
 
   static async syncPublishedForms(context: common.Context): Promise<void> {
@@ -231,7 +235,26 @@ export class WidgetSyncService {
     return result;
   }
 
-  /** 拉取桌面卡片上展示的环境传感器（温度计/温湿度计等）最新温湿度并推送刷新 */
+  static async refreshFromWidget(context: common.Context, formId: string): Promise<void> {
+    if (WidgetSyncService.refreshingForms.has(formId)) return;
+    WidgetSyncService.refreshingForms.add(formId);
+    let online = false;
+    try {
+      WidgetSyncService.updateSingleForm(context, formId, '刷新中…');
+      try {
+        const snapshot = await xiaomiDataService.getHomeSnapshot(context, true);
+        online = snapshot.state === DataSourceState.ONLINE;
+      } catch {
+        // 家庭列表失败时，仍尝试按缓存的设备标识读取状态。
+      }
+      await WidgetSyncService.refreshWidgetSensors(context, formId);
+    } finally {
+      WidgetSyncService.refreshingForms.delete(formId);
+      WidgetSyncService.updateSingleForm(context, formId, online ? '' : '列表未更新');
+    }
+  }
+
+  /** 读取卡片上展示的电源和传感器状态。 */
   static async refreshWidgetSensors(context: common.Context, formId: string = ''): Promise<void> {
     // 正在刷新时合并后续请求，下一轮按最新卡片配置重新取数。
     if (WidgetSyncService.sensorRefresh) {
@@ -273,6 +296,7 @@ export class WidgetSyncService {
       }
 
       const devices = WidgetSyncService.loadCachedDevices(context);
+      const powers = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
       const targetDids = Array.from(targetDidSet);
       const propsPatch: Record<string, StoredSensorProp> = {};
       const controller = await xiaomiDataService.getDeviceController();
@@ -282,24 +306,49 @@ export class WidgetSyncService {
       for (let i = 0; i < targetDids.length; i++) {
         const did = targetDids[i];
         const device = devices[did];
-        if (!device?.online) continue;
+        if (!device?.online || isRouterDevice(device)) continue;
+        let power = powers[did];
         const water = widgetWaterTemperature(device.model);
         if (water) {
           propsPatch[did] = { tempSiid: water.siid, tempPiid: water.piid, tempUnit: water.unit };
-        } else if (!sensorProps[did]) {
+        } else if (!sensorProps[did] && !power?.used) {
           try {
             const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
-            const targets = widgetSensorTargets(device.model, spec, isEnvironmentSensorDevice(device) || !findPrimaryPower(spec));
-            if (!targets.temperature && !targets.humidity) continue;
-            propsPatch[did] = {
-              tempSiid: targets.temperature?.siid, tempPiid: targets.temperature?.piid, tempUnit: targets.temperature?.unit,
-              humSiid: targets.humidity?.siid, humPiid: targets.humidity?.piid, humUnit: targets.humidity?.unit
-            };
+            const primary = findPrimaryPower(spec);
+            if (!power && primary?.readable && primary.writable) {
+              const current = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
+              power = current[did] ?? { siid: primary.siid, piid: primary.piid, used: true };
+              current[did] = power;
+              settingsPrefs.putSync(QUICK_POWER_PROPS_KEY, JSON.stringify(current));
+              settingsPrefs.flush().catch((): void => {});
+            }
+            const targets = widgetSensorTargets(device.model, spec, isEnvironmentSensorDevice(device) || !primary);
+            if (targets.temperature || targets.humidity) {
+              propsPatch[did] = {
+                tempSiid: targets.temperature?.siid, tempPiid: targets.temperature?.piid, tempUnit: targets.temperature?.unit,
+                humSiid: targets.humidity?.siid, humPiid: targets.humidity?.piid, humUnit: targets.humidity?.unit
+              };
+            }
           } catch (_err) {
             continue;
           }
         }
+        if (power?.used && !WidgetSyncService.pendingSwitches.has(did)) {
+          WidgetSyncService.powerReads.add(did);
+          let actual: boolean | undefined = undefined;
+          try {
+            actual = switchState(await controller.getProperty(did, power.siid, power.piid));
+          } catch {
+            actual = undefined;
+          }
+          // 点击开关会取消旧读数，避免慢响应覆盖操作结果。
+          if (WidgetSyncService.powerReads.delete(did)) {
+            WidgetSyncService.saveSwitchResult(settingsPrefs, did, actual, actual === undefined ? '读取失败，请重试' : '');
+            WidgetSyncService.refreshAllWidgets(context);
+          }
+        }
         const prop = propsPatch[did] ?? sensorProps[did];
+        if (!prop) continue;
         const params: DevicePropertyParam[] = [];
         const hasTemp = typeof prop.tempSiid === 'number' && typeof prop.tempPiid === 'number';
         const hasHum = typeof prop.humSiid === 'number' && typeof prop.humPiid === 'number';
@@ -612,10 +661,10 @@ export class WidgetSyncService {
       const dev2Online = dev2?.online === true;
       const dev1Prop = dev1Did.length > 0 ? powerProps[dev1Did] : undefined;
       const dev2Prop = dev2Did.length > 0 ? powerProps[dev2Did] : undefined;
-      const dev1CanToggle = dev1Online && dev1Prop !== undefined && dev1Prop.used;
-      const dev2CanToggle = dev2Online && dev2Prop !== undefined && dev2Prop.used;
-      const dev1State = dev1Online && dev1Did.length > 0 ? powerStates[dev1Did] : undefined;
-      const dev2State = dev2Online && dev2Did.length > 0 ? powerStates[dev2Did] : undefined;
+      const dev1CanToggle = dev1Online && !isRouterDevice(dev1!) && dev1Prop !== undefined && dev1Prop.used;
+      const dev2CanToggle = dev2Online && !isRouterDevice(dev2!) && dev2Prop !== undefined && dev2Prop.used;
+      const dev1State = dev1CanToggle ? powerStates[dev1Did] : undefined;
+      const dev2State = dev2CanToggle ? powerStates[dev2Did] : undefined;
       const reading = widgetReadout(dev1Online ? sensorReadings[dev1Did] : undefined, useFahrenheit);
       const dev1SensorSummary = [reading.temperature, reading.humidity].filter((v: string) => v.length > 0).join(' · ');
       const dev2SensorSummary = dev2Online && dev2Did.length > 0
@@ -686,31 +735,49 @@ export class WidgetSyncService {
     return (card.dev1Did === did && card.dev1CanToggle) || (card.dev2Did === did && card.dev2CanToggle);
   }
 
-  /** 从桌面卡片直接切换设备电源，并同步更新本地持久化状态和所有卡片 */
+  private static saveSwitchResult(prefs: preferences.Preferences, did: string,
+    actual: boolean | undefined, error: string): void {
+    if (error) WidgetSyncService.switchErrors.set(did, error);
+    else WidgetSyncService.switchErrors.delete(did);
+    const states = WidgetSyncService.parseQuickPowerStates(prefs.getSync(QUICK_POWER_STATES_KEY, ''));
+    states[did] = actual;
+    WidgetSyncService.savePowerStates(prefs, states);
+  }
+
   static async toggleDeviceFromWidget(context: common.Context, did: string, formId: string): Promise<void> {
     if (!did || WidgetSyncService.pendingSwitches.has(did)) return;
     WidgetSyncService.pendingSwitches.add(did);
+    WidgetSyncService.powerReads.delete(did);
     try {
+      if (!WidgetSyncService.canToggle(context, formId, did)) {
+        await WidgetSyncService.syncPublishedForms(context);
+        if (!WidgetSyncService.canToggle(context, formId, did)) return;
+      }
       const prefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
       const prop = WidgetSyncService.parseQuickPowerProps(prefs.getSync(QUICK_POWER_PROPS_KEY, ''))[did];
-      if (!prop?.used || !WidgetSyncService.canToggle(context, formId, did)) return;
+      if (!prop?.used) return;
       WidgetSyncService.refreshAllWidgets(context);
-      const controller = await xiaomiDataService.getDeviceController();
-      const current = switchState(await controller.getProperty(did, prop.siid, prop.piid));
-      if (current === undefined || !WidgetSyncService.canToggle(context, formId, did)) return;
-      const actual = await controller.setReadableSwitch(did, prop.siid, prop.piid, !current);
-      const states = WidgetSyncService.parseQuickPowerStates(prefs.getSync(QUICK_POWER_STATES_KEY, ''));
-      states[did] = actual;
-      WidgetSyncService.savePowerStates(prefs, states);
-    } catch (err) {
-      Logger.warn('widget toggle error: %{public}s', err instanceof Error ? err.message : '开关状态未确认');
+      let actual: boolean | undefined = undefined;
+      let error = '读取失败，未切换';
+      try {
+        const controller = await xiaomiDataService.getDeviceController();
+        const current = switchState(await controller.getProperty(did, prop.siid, prop.piid));
+        if (current !== undefined && WidgetSyncService.canToggle(context, formId, did)) {
+          error = '未确认，请刷新';
+          actual = await controller.setReadableSwitch(did, prop.siid, prop.piid, !current);
+          if (actual !== undefined) error = actual === current ? '未切换，请刷新' : '';
+        }
+      } catch {
+        // 回读失败不重复发送开关指令。
+      }
+      WidgetSyncService.saveSwitchResult(prefs, did, actual, error);
     } finally {
       WidgetSyncService.pendingSwitches.delete(did);
       WidgetSyncService.refreshAllWidgets(context);
     }
   }
 
-  static updateSingleForm(context: common.Context, formId: string): void {
+  static updateSingleForm(context: common.Context, formId: string, hint: string = ''): void {
     const entry = WidgetSyncService.getFormEntry(context, formId);
     if (entry.formName === FORM_NAME_SCENE) {
       const sceneData = WidgetSyncService.buildScenePayload(context, entry.dimension);
@@ -719,6 +786,7 @@ export class WidgetSyncService {
       return;
     }
     const data = WidgetSyncService.buildPayload(context, entry.dimension, entry.formId);
+    if (hint) data.homeName = hint;
     formProvider.updateForm(formId, formBindingData.createFormBindingData(data)).catch((): void => {
     });
   }
@@ -761,10 +829,12 @@ export class WidgetSyncService {
     sensorSummary: string
   ): string {
     if (device && WidgetSyncService.pendingSwitches.has(device.did)) return '同步中…';
+    const error = device?.online ? WidgetSyncService.switchErrors.get(device.did) : undefined;
+    if (error) return error;
     return device ? resolveWidgetDeviceSub(device.online, device.roomName || '', powerOn, sensorSummary) : '点击打开智居';
   }
 
-  private static loadCachedDevices(context: common.Context): Record<string, XiaomiDevice> {
+  static loadCachedDevices(context: common.Context): Record<string, XiaomiDevice> {
     try {
       const cachePrefs = preferences.getPreferencesSync(context, { name: CACHE_STORE_NAME });
       const raw = cachePrefs.getSync(HOME_SNAPSHOT_KEY, '');

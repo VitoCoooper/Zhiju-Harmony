@@ -27,6 +27,7 @@ import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { HwColor } from '../utils/DesignTokens';
 import { IconCircleButton } from '../components/IconCircleButton';
+import { HOME_LAYOUTS, homePhotoName, homePhotoScale, saveHomeWallpaper } from '../storage/HomeWallpaperStore';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 
@@ -49,6 +50,8 @@ struct BackgroundCropPage {
     return this.fontWeightMode === 'custom' ? this.fontWeightValue : 400;
   }
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
+  @StorageProp('screenWidthVp') screenWidthVp: number = 0;
+  private layout: string = '';
   @State sourceUri: string = '';
   @State errorMessage: string = '';
   @State saving: boolean = false;
@@ -75,6 +78,8 @@ struct BackgroundCropPage {
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('背景裁剪页');
     const params = this.getUIContext().getRouter().getParams() as Record<string, Object> | undefined;
+    const target = String(params?.['layout'] ?? '');
+    this.layout = HOME_LAYOUTS.includes(target) ? target : '';
     this.sourceUri = params !== undefined ? String(params['sourceUri'] ?? '') : '';
     try {
       const screen = display.getDefaultDisplaySync();
@@ -83,7 +88,26 @@ struct BackgroundCropPage {
       }
     } catch (_err) {
     }
+    if (this.layout === 'rooms') {
+      this.cropAspectRatio = this.screenWidthVp > 0 ? this.screenWidthVp / (this.statusBarHeight + 230) : 1.5;
+    } else if (this.layout === 'scenes') {
+      this.cropAspectRatio = this.screenWidthVp > 0 ? this.screenWidthVp / (this.statusBarHeight + 150) : 2;
+    }
     this.resolveImageInfo();
+  }
+
+  aboutToDisappear(): void {
+    this.closeResolvedSource();
+    const temp = this.getUIContext().getHostContext()?.cacheDir + '/background_source';
+    if (this.sourceUri === 'file://' + temp) {
+      try {
+        fs.unlinkSync(temp);
+      } catch (_err) {}
+    }
+  }
+
+  onBackPress(): boolean {
+    return this.saving;
   }
 
   private async resolveImageInfo(): Promise<void> {
@@ -187,7 +211,7 @@ struct BackgroundCropPage {
     this.displayX = (this.areaWidth - this.displayWidth) / 2;
     this.displayY = (this.areaHeight - this.displayHeight) / 2;
     const maxWidth = Math.min(this.displayWidth, this.displayHeight * this.cropAspectRatio);
-    this.cropWidth = Math.max(MIN_CROP_WIDTH, maxWidth);
+    this.cropWidth = maxWidth;
     this.cropX = this.displayX + (this.displayWidth - this.cropWidth) / 2;
     this.cropY = this.displayY +
       (this.displayHeight - this.cropWidth / this.cropAspectRatio) / 2;
@@ -248,6 +272,25 @@ struct BackgroundCropPage {
     }
   }
 
+  private async encodeCrop(region: image.Region): Promise<ArrayBuffer> {
+    const source = this.openCropSource();
+    if (!source) throw new Error('无法读取图片');
+    let pixelMap: image.PixelMap | undefined;
+    const packer = image.createImagePacker();
+    try {
+      pixelMap = await source.createPixelMap({ desiredRegion: region, editable: true });
+      if (this.layout) {
+        const scale = homePhotoScale(this.layout, region.size.width, region.size.height);
+        if (scale < 1) await pixelMap.scale(scale, scale);
+      }
+      return await packer.packToData(pixelMap, { format: 'image/jpeg', quality: this.layout ? 84 : 95 });
+    } finally {
+      await pixelMap?.release();
+      await packer.release();
+      await source.release();
+    }
+  }
+
   private async confirmCrop(): Promise<void> {
     if (this.saving || this.cropWidth <= 0) {
       return;
@@ -262,36 +305,30 @@ struct BackgroundCropPage {
         this.imageWidth - ix));
       const ih = Math.max(1, Math.min(Math.round(this.cropHeight() / scale),
         this.imageHeight - iy));
-      const source = this.openCropSource();
-      if (source === undefined) {
-        throw new Error('无法读取图片');
-      }
-      const pixelMap = await source.createPixelMap();
-      const cropSize: image.Size = { width: iw, height: ih };
-      const cropRegion: image.Region = { size: cropSize, x: ix, y: iy };
-      await pixelMap.crop(cropRegion);
-      const packer = image.createImagePacker();
-      const data = await packer.packToData(pixelMap, {
-        format: 'image/jpeg',
-        quality: 95
-      });
+      const data = await this.encodeCrop({ size: { width: iw, height: ih }, x: ix, y: iy });
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const destPath = `${context.filesDir}/background_image_${Date.now()}`;
-      const file = await fs.open(destPath,
-        fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      await fs.write(file.fd, data);
-      await fs.close(file.fd);
-      await this.cleanupOldBackgrounds(context, destPath);
-      const uri = `file://${destPath}`;
-      AppSettingsStore.setString('backgroundImage', uri);
-      AppSettingsStore.setString('wallpaperPreset', '');
-      AppStorage.setOrCreate('backgroundImage', uri);
-      AppStorage.setOrCreate('wallpaperPreset', '');
+      const name = this.layout ? homePhotoName(this.layout) : 'background_image_' + Date.now();
+      const destPath = context.filesDir + '/' + name;
+      const file = await fs.open(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      try {
+        if (await fs.write(file.fd, data) !== data.byteLength) throw new Error('图片写入不完整');
+      } finally {
+        await fs.close(file.fd);
+      }
+      if (this.layout) {
+        saveHomeWallpaper(context.filesDir, this.layout, name);
+      } else {
+        const uri = 'file://' + destPath;
+        AppSettingsStore.setString('backgroundImage', uri);
+        AppSettingsStore.setString('wallpaperPreset', '');
+        AppStorage.setOrCreate('backgroundImage', uri);
+        AppStorage.setOrCreate('wallpaperPreset', '');
+        await this.cleanupOldBackgrounds(context, destPath);
+      }
       await this.closeResolvedSource();
       this.getUIContext().getRouter().back();
     } catch (err) {
       this.errorMessage = userMessage(err as Error, '裁剪保存失败');
-      await this.closeResolvedSource();
     } finally {
       this.saving = false;
     }
@@ -304,7 +341,7 @@ struct BackgroundCropPage {
           symbol: $r('sys.symbol.chevron_left'),
           tint: '#FFFFFF',
           onAction: () => {
-            this.getUIContext().getRouter().back();
+            if (!this.saving) this.getUIContext().getRouter().back();
           }
         })
         Text('裁剪背景')
@@ -414,7 +451,7 @@ struct BackgroundCropPage {
     .backgroundColor(HwColor.background)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
     .keyboardShortcut(FunctionKey.ESC, [], () => {
-      this.getUIContext().getRouter().back();
+      if (!this.saving) this.getUIContext().getRouter().back();
     })
   }
 }

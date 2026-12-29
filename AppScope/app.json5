@@ -2,9 +2,22 @@
   "app": {
     "bundleName": "com.vitocoooper.zhiju",
     "vendor": "vitocoooper",
-    "versionCode": 1001304,
-    "versionName": "1.3.3",
+    "versionCode": 1001400,
+    "versionName": "1.4.0",
     "icon": "$media:home_mark",
+    "alternateIcons": [
+      { "name": "night", "icon": "$media:home_night" },
+      { "name": "mint", "icon": "$media:home_mint" },
+      { "name": "sunset", "icon": "$media:home_sunset" },
+      { "name": "switch_blue", "icon": "$media:home_switch_blue" },
+      { "name": "switch_night", "icon": "$media:home_switch_night" },
+      { "name": "switch_mint", "icon": "$media:home_switch_mint" },
+      { "name": "switch_sunset", "icon": "$media:home_switch_sunset" },
+      { "name": "zj_blue", "icon": "$media:home_zj_blue" },
+      { "name": "zj_night", "icon": "$media:home_zj_night" },
+      { "name": "zj_mint", "icon": "$media:home_zj_mint" },
+      { "name": "zj_sunset", "icon": "$media:home_zj_sunset" }
+    ],
     "label": "$string:app_name"
   }
 }

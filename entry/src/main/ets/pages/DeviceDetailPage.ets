@@ -19,7 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { splitSetting, switchChannels, SwitchChannel } from '../utils/HomeSwitch';
+import { channelKey, splitSetting, switchChannels, SwitchChannel } from '../utils/HomeSwitch';
 import { userMessage } from '../models/XiaomiErrors';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HdsNavDestination } from '@kit.UIDesignKit';
@@ -48,7 +48,9 @@ import { DeviceController } from '../controllers/DeviceController';
 import { DevicePropertyParam, DevicePropertyResult } from '../controllers/DeviceTransport';
 import { DeviceEvent } from '../events/DeviceEventBus';
 import { MIoTSpecInstance } from '../models/MIotSpecModels';
-import { routerAddress, XiaomiDevice, XiaomiHome } from '../models/XiaomiHomeModels';
+import { RouterPanel } from '../components/RouterPanel';
+import { RouterMetric, RouterStatus, routerMetrics, routerStatus } from '../utils/RouterStatus';
+import { isRouterDevice, XiaomiDevice, XiaomiHome } from '../models/XiaomiHomeModels';
 import { WidgetSyncService } from '../services/WidgetSyncService';
 import { parseFiniteSensorNumber, StoredSensorReading, widgetWaterTemperature } from '../utils/WidgetSensorUtils';
 import { xiaomiDataService } from '../services/XiaomiDataService';
@@ -198,6 +200,9 @@ export struct DeviceDetailPage {
   @State trendGranularity: string = 'day';
   @State showManageSheet: boolean = false;
   @State manageName: string = '';
+  @State manageKeys: Record<string, string> = {};
+  @State names: Record<string, string> = {};
+  @StorageProp('deviceNameVersion') @Watch('refreshNames') deviceNameVersion: number = 0;
   @State manageRoomId: string = '';
   @State manageRooms: ManageRoomOption[] = [];
   @State manageCurrentRoom: string = '';
@@ -208,86 +213,15 @@ export struct DeviceDetailPage {
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   @StorageProp('isWearable') isWearable: boolean = false;
 
-  @State routerHost: string = '';
+  @State routerDevice: XiaomiDevice | null = null;
+  @State routerReading: RouterStatus = {};
+  @State routerRefresh: number = 0;
+  private metrics: RouterMetric[] = [];
   private device: XiaomiDevice | null = null;
   private controller: DeviceController | null = null;
 
   private topOffset(): number {
     return (this.isWearable ? 52 : 56) + this.statusBarHeight;
-  }
-
-  private async openRouterSettings(): Promise<void> {
-    if (!this.device?.model.startsWith('xiaomi.router.')) return;
-    const host = routerAddress(this.routerHost.trim());
-    if (!host) return;
-    try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      await context.startAbility({
-        action: 'ohos.want.action.viewData',
-        entities: ['entity.system.browsable'],
-        uri: 'http://' + host + '/'
-      });
-    } catch {
-      this.getUIContext().getPromptAction().showToast({ message: '请在浏览器打开 http://' + host });
-    }
-  }
-
-  @Builder
-  routerSettings() {
-    Column({ space: 10 }) {
-      Text('路由器管理')
-        .fontSize(17)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(HwColor.textPrimary)
-      Text('连接这台路由器的 Wi-Fi 后，在浏览器中登录管理后台，设置无线网络和上网方式。')
-        .fontSize(14)
-        .lineHeight(21)
-        .fontColor(HwColor.textSecondary)
-      Row({ space: 10 }) {
-        Text('管理地址')
-          .fontSize(14)
-          .fontColor(HwColor.textPrimary)
-        TextInput({ text: this.routerHost, placeholder: '默认 192.168.31.1' })
-          .layoutWeight(1)
-          .height(44)
-          .fontSize(15)
-          .fontColor(HwColor.textPrimary)
-          .backgroundColor(this.isDarkMode ? '#252E38' : '#F2F4F7')
-          .borderRadius(14)
-          .accessibilityText('路由器管理地址')
-          .onChange((value: string) => { this.routerHost = value; })
-      }
-      if (!routerAddress(this.routerHost.trim())) {
-        Text('请输入有效的内网 IPv4 地址')
-          .fontSize(13)
-          .fontColor(HwColor.danger)
-      } else if (!routerAddress(this.device?.localIp ?? '') && this.routerHost === '192.168.31.1') {
-        Text('当前为小米默认地址，如已更改，请填写实际地址。')
-          .fontSize(12)
-          .fontColor(HwColor.textSecondary)
-      }
-      Button('在浏览器打开管理后台')
-        .enabled(routerAddress(this.routerHost.trim()).length > 0)
-        .width('100%')
-        .height(44)
-        .fontSize(14)
-        .fontColor(HwColor.accentText)
-        .backgroundColor(HwColor.accentFill)
-        .borderRadius(14)
-        .onClick(() => { this.openRouterSettings(); })
-    }
-    .alignItems(HorizontalAlign.Start)
-    .width('100%')
-    .padding(18)
-    .borderRadius(20)
-    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-    .clip(true)
   }
 
   private isCameraDevice(): boolean {
@@ -440,8 +374,9 @@ export struct DeviceDetailPage {
       if (this.did.length === 0) {
         throw new Error('缺少设备编号，请返回设备列表重试');
       }
-      const devices = await xiaomiDataService.getDevices();
-      const device = devices[this.did];
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const cached = !this.routerDevice ? WidgetSyncService.loadCachedDevices(context)[this.did] : undefined;
+      const device = cached && isRouterDevice(cached) ? cached : (await xiaomiDataService.getDevices())[this.did];
       if (device === undefined) {
         throw new Error('未找到设备，请刷新设备列表');
       }
@@ -450,17 +385,18 @@ export struct DeviceDetailPage {
         const previousDays = AppSettingsStore.getNumber('tankDays.' + this.did, -1);
         if (previousDays === tankMask(previousDays, 127)) this.tankPrevious = [{ key: '8.3', value: previousDays }];
       }
-      if (device.model.startsWith('xiaomi.router.') && !this.routerHost) {
-        this.routerHost = routerAddress(device.localIp) || '192.168.31.1';
+      this.refreshNames();
+      if (isRouterDevice(device)) {
+        this.routerDevice = device;
+        if (device.did.startsWith('miwifi.')) return;
       }
-      this.deviceName = DeviceOverrideStore.getDisplayName(device.did, device.name);
       this.offline = !device.online;
       FeedbackLogService.recordOperation('PAGE',
         `设备详情: did=${device.did} model=${device.model} 在线=${device.online ? '是' : '否'}`);
       if (device.online) {
         // 磁盘缓存优先：网络抖动不再导致详情页整页空白
-        const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
         const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+        if (this.routerDevice) this.metrics = routerMetrics(spec, this.did);
         this.homeChannels = switchChannels(spec);
         const selected = AppSettingsStore.getStringArray(splitSetting(device.did), []);
         this.visibleKeys = this.homeChannels.map(channel => channel.id).filter(id => selected.includes(id));
@@ -477,10 +413,11 @@ export struct DeviceDetailPage {
         this.activeTab = this.actions.length && !this.controls.length && !this.extendedControls.length ? 'actions' : 'status';
         this.buildValueStates(this.controls.concat(this.extendedControls));
         this.buildActionArgumentStates(this.actions);
-        this.controller = await xiaomiDataService.getDeviceController(device);
+        this.controller = await xiaomiDataService.getDeviceController(this.routerDevice ? undefined : device);
         await this.refreshValues();
-        this.recordDeviceValues();
+        if (!this.routerDevice) this.recordDeviceValues();
         this.loading = false;
+        if (this.routerDevice) return;
         await this.loadPowerInfo(device, spec);
         // 趋势图仅温湿度计加载，其余设备不再请求统计
         if (this.isTempHumiditySensor(device)) {
@@ -543,6 +480,11 @@ export struct DeviceDetailPage {
     for (let i = 0; i < spec.services.length; i++) {
       const controls = buildServiceControls(spec.services[i], displayNames, this.device?.model);
       for (let j = 0; j < controls.length; j++) {
+        if (this.routerDevice) {
+          const prop = spec.services[i].properties.find(p => p.iid === controls[j].piid);
+          if (this.metrics.some(m => m.siid === controls[j].siid && m.piid === controls[j].piid) ||
+            (prop && /password|passwd|token|secret/.test(prop.name))) continue;
+        }
         const signature = `${controls[j].siid}.${controls[j].piid}|${controls[j].type}|${controls[j].format}`;
         if (seen.has(signature)) {
           continue;
@@ -551,16 +493,7 @@ export struct DeviceDetailPage {
         result.push(controls[j]);
       }
     }
-    // 多键面板没有总开关，所有按键都放在独立按键区。
     markPrimaryPower(result);
-    for (const channel of this.homeChannels) {
-      const control = result.find(item => item.siid === channel.siid && item.piid === channel.piid);
-      if (control) {
-        control.isPower = false;
-        control.isCommon = true;
-        control.label = channel.label;
-      }
-    }
     if (this.device?.model === 'hfjh.fishbowl.m100') {
       for (const control of result) {
         const key = control.siid + '.' + control.piid;
@@ -571,6 +504,15 @@ export struct DeviceDetailPage {
       }
     } else {
       dedupeControlLabels(result);
+    }
+    // 多键面板没有总开关，独立按键名不参与控件自动编号。
+    for (const channel of this.homeChannels) {
+      const control = result.find(item => item.siid === channel.siid && item.piid === channel.piid);
+      if (control) {
+        control.isPower = false;
+        control.isCommon = true;
+        control.label = this.keyName(channel);
+      }
     }
     return result;
   }
@@ -693,6 +635,13 @@ export struct DeviceDetailPage {
   }
 
   private refreshDevice(): void {
+    if (this.routerDevice) {
+      this.routerRefresh++;
+      if (this.loading || this.did.startsWith('miwifi.')) {
+        this.refreshing = false;
+        return;
+      }
+    }
     if (this.offline || this.controller === null) {
       if (!this.loading) {
         this.loadDevice();
@@ -718,7 +667,7 @@ export struct DeviceDetailPage {
       if (this.controller === null || this.offline) {
         return;
       }
-      const params: DevicePropertyParam[] = [];
+      const params: DevicePropertyParam[] = this.metrics.slice();
       // 折叠区属性同样参与取值，展开「更多功能」时读数立即可见
       const allControls = this.controls.concat(this.extendedControls);
       for (let i = 0; i < allControls.length; i++) {
@@ -739,6 +688,7 @@ export struct DeviceDetailPage {
       if (!this.isPageAlive) {
         return;
       }
+      if (this.routerDevice) this.routerReading = routerStatus(this.metrics, results);
       const valueMap = new Map<string, Object | undefined>();
       for (let i = 0; i < results.length; i++) {
         valueMap.set(`${results[i].siid}.${results[i].piid}`, results[i].value);
@@ -780,7 +730,7 @@ export struct DeviceDetailPage {
           this.lightModes = tankModes(valueMap.get('4.1'), mode.optionValues);
         }
       }
-      if (!silent && !newValues.some((item: PropertyValueState): boolean => item.value !== undefined && item.value !== null)) {
+      if (!silent && !this.routerDevice && !newValues.some((item: PropertyValueState): boolean => item.value !== undefined && item.value !== null)) {
         this.errorMessage = '暂未读到设备状态，下拉可重试';
       }
       this.syncDeviceHarmonyShare();
@@ -788,6 +738,7 @@ export struct DeviceDetailPage {
         this.refreshCurrentPower();
       }
     } catch (err) {
+      if (this.routerDevice) this.routerReading = {};
       if (!silent) {
         this.errorMessage = userMessage(err as Error, '刷新失败，下拉可重试');
       }
@@ -1410,12 +1361,33 @@ export struct DeviceDetailPage {
     return options;
   }
 
+  private keyName(channel: SwitchChannel): string {
+    return this.names[channelKey(this.did, channel.id)] || channel.label;
+  }
+
+  private refreshNames(): void {
+    this.names = DeviceOverrideStore.loadNameOverrides();
+    this.deviceName = this.names[this.did] || this.device?.name || '';
+    const buttons = this.deviceControlSections.find(section => section.id === -1);
+    if (buttons) {
+      for (const control of buttons.controls) {
+        const channel = this.homeChannels.find(item => item.siid === control.siid && item.piid === control.piid);
+        if (channel) control.label = this.keyName(channel);
+      }
+    }
+  }
+
   private openManageSheet(): void {
     const device = this.device;
     if (device === null) {
       return;
     }
     this.manageName = this.deviceName;
+    const keys: Record<string, string> = {};
+    for (const channel of this.homeChannels) {
+      keys[channel.id] = this.names[channelKey(this.did, channel.id)] ?? '';
+    }
+    this.manageKeys = keys;
     this.manageRooms = this.buildManageRoomOptions();
     this.manageRoomId = '';
     this.manageCurrentRoom = this.currentRoomTitle(device);
@@ -1508,8 +1480,14 @@ export struct DeviceDetailPage {
       this.getUIContext().getPromptAction().showToast({ message: '设备名称不能为空' });
       return;
     }
-    DeviceOverrideStore.setNameOverride(device.did, trimmed);
-    this.deviceName = DeviceOverrideStore.getDisplayName(device.did, device.name);
+    const changes: Record<string, string> = {};
+    if (trimmed !== this.deviceName) changes[device.did] = trimmed;
+    for (const channel of this.homeChannels) {
+      const key = channelKey(this.did, channel.id);
+      const name = this.manageKeys[channel.id]?.trim();
+      if (name !== undefined && name !== (this.names[key] ?? '')) changes[key] = name;
+    }
+    if (Object.keys(changes).length) DeviceOverrideStore.setNameOverrides(changes);
     let roomChanged = false;
     const rooms = RoomStore.loadRooms();
     // 云端房间选项映射为同名本地房间（不存在则自动创建并入库）
@@ -1621,6 +1599,24 @@ export struct DeviceDetailPage {
           .padding(14)
           .borderRadius(HwRadius.card)
           .backgroundColor(MijiaOverviewCard)
+
+          if (this.homeChannels.length) {
+            Column({ space: 8 }) {
+              Text('按键名称').fontSize(14).fontColor(HwColor.textSecondary)
+              ForEach(this.homeChannels, (channel: SwitchChannel) => {
+                Row({ space: 8 }) {
+                  Text(channel.label).fontSize(14).fontColor(HwColor.textPrimary)
+                  TextInput({ text: this.manageKeys[channel.id], placeholder: '留空使用默认名称' })
+                    .layoutWeight(1).height(44).fontSize(15)
+                    .accessibilityText(channel.label + '名称')
+                    .onChange((value: string) => { this.manageKeys[channel.id] = value; })
+                }.width('100%')
+              }, (channel: SwitchChannel) => channel.id)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%').padding(14).borderRadius(HwRadius.card)
+            .backgroundColor(MijiaOverviewCard)
+          }
 
           Column({ space: 10 }) {
             Text('所在房间')
@@ -4131,11 +4127,11 @@ export struct DeviceDetailPage {
           .fontSize(13).fontColor(HwColor.textSecondary).width('100%')
         ForEach(this.homeChannels, (channel: SwitchChannel) => {
           Row() {
-            Text(channel.label).fontSize(15).fontColor(HwColor.textPrimary).layoutWeight(1)
+            Text(this.keyName(channel)).fontSize(15).fontColor(HwColor.textPrimary).layoutWeight(1)
             Checkbox()
               .select(this.visibleKeys.includes(channel.id))
               .enabled(this.visibleKeys.length > 1 || !this.visibleKeys.includes(channel.id))
-              .accessibilityText('首页显示' + channel.label)
+              .accessibilityText('首页显示' + this.keyName(channel))
               .onChange((checked: boolean) => {
                 if (checked === this.visibleKeys.includes(channel.id)) return;
                 const next = checked ? this.visibleKeys.concat([channel.id]) :
@@ -4279,7 +4275,14 @@ export struct DeviceDetailPage {
     .enabled(this.actionLoadingKey.length === 0 && action.arguments.length === action.argumentPiids.length)
     .accessibilityText('执行' + action.label)
     .onClick(() => {
-      if (this.device?.model === 'hfjh.fishbowl.m100' && action.siid === 2 && action.aiid === 1) {
+      if (this.routerDevice) {
+        this.getUIContext().showAlertDialog({
+          title: '执行「' + action.label + '」？',
+          message: '路由器操作可能影响网络连接。',
+          primaryButton: { value: '取消', action: () => {} },
+          secondaryButton: { value: '执行', action: () => { this.callAction(action); } }
+        });
+      } else if (this.device?.model === 'hfjh.fishbowl.m100' && action.siid === 2 && action.aiid === 1) {
         const amount = this.getActionArgumentValue(action, 5);
         if (amount === undefined) {
           this.getUIContext().getPromptAction().showToast({ message: '请先选择喂食份数' });
@@ -4451,7 +4454,7 @@ export struct DeviceDetailPage {
           Column({ space: 14 }) {
             Blank().height(this.topOffset())
 
-            if (this.loading) {
+            if (this.loading && !this.routerDevice) {
               Row({ space: 10 }) {
                 LoadingProgress().width(22).height(22).color(HwColor.primary)
                 Text('正在加载设备').fontSize(15).fontColor(HwColor.textPrimary)
@@ -4461,11 +4464,15 @@ export struct DeviceDetailPage {
               .padding(HwSpace.lg)
             }
 
-            if (!this.loading && this.device?.model.startsWith('xiaomi.router.')) {
-              this.routerSettings()
+            if (this.routerDevice) {
+              RouterPanel({
+                device: this.routerDevice, status: this.routerReading, refreshId: this.routerRefresh,
+                cloudLoading: this.loading || this.refreshing,
+                onRefresh: () => { this.refreshDevice(); }
+              })
             }
 
-            if (this.offline) {
+            if (this.offline && !this.routerDevice) {
               Row({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   Image($r('app.media.ic_alert_warn'))
@@ -4552,7 +4559,7 @@ export struct DeviceDetailPage {
                 this.lightHeroHeader()
               }
 
-              if (this.controls.length === 0 && this.extendedControls.length === 0 && this.actions.length === 0) {
+              if (!this.routerDevice && this.controls.length === 0 && this.extendedControls.length === 0 && this.actions.length === 0) {
                 Text('暂无可显示的设备功能')
                   .fontSize(15)
                   .fontColor(HwColor.textSecondary)
@@ -4573,7 +4580,7 @@ export struct DeviceDetailPage {
               } else if (this.activeTab === 'status' && this.detailKind.length > 0) {
                 ForEach(this.deviceControlSections, (section: DeviceControlSection) => {
                   this.deviceSection(section)
-                }, (section: DeviceControlSection) => `section_${section.id}`)
+                }, (section: DeviceControlSection) => section.id === -1 ? `buttons_${this.deviceNameVersion}` : `section_${section.id}`)
               }
 
               if (this.activeTab === 'status' && this.detailKind.length === 0 && this.selectControlList.length > 0) {

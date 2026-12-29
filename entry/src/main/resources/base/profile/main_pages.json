@@ -5,6 +5,7 @@
     "pages/FamilySelectPage",
     "pages/SettingsPage",
     "pages/AppearanceSettingsPage",
+    "pages/HomeLayoutPage",
     "pages/BackupRestorePage",
     "pages/RoomsPage",
     "pages/ConsumablesPage",

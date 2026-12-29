@@ -35,14 +35,14 @@ export struct PressableButton {
   };
   @State private pressShadow: hdsEffect.PressShadowType = hdsEffect.PressShadowType.NONE;
 
-  private buttonBg(): string {
+  private buttonBg(): ResourceColor {
     if (this.role === ButtonRole.ERROR) {
       return this.emphasized ? HwColor.danger : (this.isDarkMode ? '#332022' : '#FDECEC');
     }
     return this.emphasized ? HwColor.primary : (this.isDarkMode ? '#252E38' : '#EBF0F5');
   }
 
-  private buttonFg(): string {
+  private buttonFg(): ResourceColor {
     if (this.role === ButtonRole.ERROR) {
       return this.emphasized ? '#FFFFFF' : HwColor.danger;
     }

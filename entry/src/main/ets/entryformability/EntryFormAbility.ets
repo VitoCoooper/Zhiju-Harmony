@@ -7,6 +7,7 @@
  */
 
 import { formBindingData, FormExtensionAbility, formInfo } from '@kit.FormKit';
+import { widgetParams } from '../utils/WidgetAction';
 import { Want } from '@kit.AbilityKit';
 import {
   FORM_DIMENSION_2X4,
@@ -40,6 +41,7 @@ export default class EntryFormAbility extends FormExtensionAbility {
       return formBindingData.createFormBindingData(WidgetSyncService.buildScenePayload(this.context, dimension));
     }
     const data = WidgetSyncService.buildPayload(this.context, dimension, formId);
+    WidgetSyncService.refreshWidgetSensors(this.context, formId);
     return formBindingData.createFormBindingData(data);
   }
 
@@ -51,7 +53,11 @@ export default class EntryFormAbility extends FormExtensionAbility {
 
   onFormEvent(formId: string, message: string): void {
     try {
-      const parsed = JSON.parse(message) as Record<string, Object>;
+      const parsed = widgetParams(JSON.parse(message) as Record<string, Object>);
+      if (parsed['action'] === 'refresh') {
+        WidgetSyncService.refreshFromWidget(this.context, formId);
+        return;
+      }
       if (parsed['action'] === 'toggle' && typeof parsed['deviceDid'] === 'string') {
         WidgetSyncService.toggleDeviceFromWidget(this.context, parsed['deviceDid'] as string, formId)
           .catch((): void => {
