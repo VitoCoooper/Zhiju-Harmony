@@ -305,7 +305,7 @@ export struct DeviceManagePage {
               }
             })
         } else {
-          Image(deviceSymbol(device.model, device.name))
+          Image(deviceSymbol(device))
             .width(40)
             .height(40)
             .objectFit(ImageFit.Contain)
@@ -485,7 +485,7 @@ export struct DeviceManagePage {
               }
             })
         } else {
-          Image(deviceSymbol(device.model, device.name))
+          Image(deviceSymbol(device))
             .width(34)
             .height(34)
             .objectFit(ImageFit.Contain)

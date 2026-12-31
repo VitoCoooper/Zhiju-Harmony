@@ -29,6 +29,7 @@ import { xiaoyiActionService, XiaoyiActionResult } from '../services/XiaoyiActio
 import { DeviceNotificationService } from '../services/DeviceNotificationService';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
+import { applyPendingIcon } from '../services/CustomIcon';
 import { loadHomeWallpapers } from '../storage/HomeWallpaperStore';
 import { validLayout } from '../utils/HomeLayout';
 import { AppSettingsStore } from '../storage/AppSettingsStore';
@@ -273,6 +274,7 @@ export default class EntryAbility extends UIAbility {
         }
         this.publishWindowInsets(mainWindow);
         this.registerWindowSizeListener(mainWindow);
+        applyPendingIcon(this.context);
         mainWindow.on('avoidAreaChange', (data: window.AvoidAreaOptions): void => {
           this.publishWindowInsets(mainWindow);
         });

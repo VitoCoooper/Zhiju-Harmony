@@ -57,7 +57,7 @@ export struct HomeLocalSceneCard {
       if (this.leftHandMode) {
         this.runPill()
       } else {
-        Image($r('app.media.ic_tab_home_on'))
+        Image($r('app.media.ic_mine_room'))
           .width(22)
           .height(22)
           .objectFit(ImageFit.Contain)
@@ -157,15 +157,13 @@ export struct HomeCloudSceneCard {
         this.runPill()
       } else {
         Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.ic_scene_bolt'))
-            .width(20)
-            .height(20)
+          Image($r('app.media.ic_nav_bolt'))
+            .width(23)
+            .height(23)
             .objectFit(ImageFit.Contain)
         }
         .width(38)
         .height(38)
-        .borderRadius(12)
-        .backgroundColor(HwColor.accentFill)
       }
 
       Column({ space: 3 }) {
@@ -187,15 +185,13 @@ export struct HomeCloudSceneCard {
 
       if (this.leftHandMode) {
         Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.ic_scene_bolt'))
-            .width(20)
-            .height(20)
+          Image($r('app.media.ic_nav_bolt'))
+            .width(23)
+            .height(23)
             .objectFit(ImageFit.Contain)
         }
         .width(38)
         .height(38)
-        .borderRadius(12)
-        .backgroundColor(HwColor.accentFill)
       } else {
         this.runPill()
       }

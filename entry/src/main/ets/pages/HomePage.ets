@@ -33,6 +33,7 @@ import {
   hdsMaterial
 } from '@kit.UIDesignKit';
 import { RouterStatus, routerMetrics, routerStatus } from '../utils/RouterStatus';
+import { deviceSymbol } from '../utils/DeviceSymbol';
 import { isRouterDevice, isLightDevice, XiaomiDevice, XiaomiHome, XiaomiScene, InfoExcludeOption, LocalScene, ALL_HOMES_ID, ALL_HOMES_NAME } from '../models/XiaomiHomeModels';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { LocalSceneStore } from '../storage/LocalSceneStore';
@@ -67,7 +68,9 @@ import {
 import { isCelsiusUnit, celsiusToFahrenheit } from '../utils/TemperatureDisplay';
 import { findPrimaryPower, switchState, translateMiotUnit } from '../components/CapabilityRenderer';
 import { IconCircleButton } from '../components/IconCircleButton';
-import { HomeSections, homeSections, isTank } from '../utils/HomeLayout';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { profileStore, removeAvatar, saveAvatar } from '../storage/LocalProfile';
+import { adjacentRoom, HomeSections, homeSections, isTank } from '../utils/HomeLayout';
 import { HomeDeviceCard } from '../components/HomeDeviceCard';
 import { HomeLocalSceneCard, HomeCloudSceneCard } from '../components/HomeSceneCard';
 import { HomeCloudMessageCard, HomeDeviceAlertCard } from '../components/HomeAlertCard';
@@ -156,6 +159,7 @@ struct HomePage {
   }
   @Provide('pageInfos') pageInfos: NavPathStack = new NavPathStack();
   private tabsController: HdsTabsController = new HdsTabsController();
+  private roomScroller: Scroller = new Scroller();
   private homeScroller: Scroller = new Scroller();
   private mineScroller: Scroller = new Scroller();
   private infoScroller: Scroller = new Scroller();
@@ -175,6 +179,11 @@ struct HomePage {
   @State errorMessage: string = '';
   @State dataState: DataSourceState = DataSourceState.ONLINE;
   @State activeTab: number = 0;
+  @State editProfile: boolean = false;
+  @State draftNickname: string = '';
+  @State defaultAvatar: ResourceStr = $r('app.media.ic_mine_avatar');
+  @State draftAvatar: string = '';
+  @State savingProfile: boolean = false;
   @State accountUserId: string = '';
   @State accountNickname: string = '';
   @State accountAvatarUrl: string = '';
@@ -455,23 +464,29 @@ struct HomePage {
   }
 
   async loadAccount(): Promise<void> {
+    let user = '';
     try {
       const auth = await xiaomiDataService.getMijiaAuth();
-      if (auth !== null) {
-        this.accountUserId = auth.userId;
-      }
-      const profile = await xiaomiDataService.getUserProfile();
-      if (profile !== null) {
-        this.accountNickname = profile.nickname;
-        this.accountAvatarUrl = profile.avatarUrl;
-      } else {
-        this.accountNickname = '';
-        this.accountAvatarUrl = '';
-      }
-    } catch (err) {
-      this.accountUserId = '';
-      this.accountNickname = '';
-      this.accountAvatarUrl = '';
+      user = String(auth?.userId ?? '');
+    } catch (_err) {
+      user = '';
+    }
+    this.defaultAvatar = $r('app.media.ic_mine_avatar');
+    this.accountUserId = user;
+    this.accountNickname = '';
+    this.accountAvatarUrl = '';
+    if (!user) return;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const store = profileStore(context);
+      const fallback = store.getSync('default_' + user, '') as string;
+      this.defaultAvatar = fallback || $r('app.media.ic_mine_avatar');
+      const value = store.getSync(user, '');
+      const local = typeof value === 'string' ? JSON.parse(value || '[]') as string[] : value as string[];
+      this.accountNickname = local[0] || '';
+      this.accountAvatarUrl = local[1] || '';
+    } catch (_err) {
+      this.getUIContext().getPromptAction().showToast({ message: '读取本机资料失败' });
     }
   }
 
@@ -2705,28 +2720,24 @@ struct HomePage {
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
-        .fillColor(this.tabTint(index))
     } else if (index === 1 && this.isWearable) {
       Image((this.activeTab === 1 || this.activeTab === 3)
         ? $r('app.media.ic_tab_mine_on') : $r('app.media.ic_tab_mine_off'))
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
-        .fillColor(this.tabTint(index))
     } else if (index === 1) {
       Image(this.activeTab === 1 ? $r('app.media.ic_tab_smart_on') : $r('app.media.ic_tab_smart_off'))
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
-        .fillColor(this.tabTint(index))
     } else if (index === 2) {
       Stack({ alignContent: Alignment.TopEnd }) {
         Image(this.activeTab === 2 ? $r('app.media.ic_tab_alert_on') : $r('app.media.ic_tab_alert_off'))
           .width(24)
           .height(24)
           .objectFit(ImageFit.Contain)
-        .fillColor(this.tabTint(index))
-        if (this.cloudMessages.length > 0 && this.activeTab !== 2) {
+        if (this.unreadMessageIds.length > 0 && this.activeTab !== 2) {
           Circle()
             .width(8)
             .height(8)
@@ -2739,7 +2750,6 @@ struct HomePage {
         .width(24)
         .height(24)
         .objectFit(ImageFit.Contain)
-        .fillColor(this.tabTint(index))
     }
   }
 
@@ -2844,7 +2854,7 @@ struct HomePage {
 
   private roomPhotoHeight(): number {
     if (this.showHomeSearch) return 0;
-    return Math.min(this.sections.featured.length ? 152 : 174, this.screenWidthVp * 0.45);
+    return Math.min(152, this.screenWidthVp * 0.45);
   }
 
   private homeHeaderHeight(): number {
@@ -3012,13 +3022,39 @@ struct HomePage {
     return result;
   }
 
+  private visibleRooms(): RoomChip[] {
+    if (this.homeLayout === 'classic') return this.roomChips;
+    const rooms = this.roomChips.filter(chip => chip.key !== ROOM_ACTIVE_KEY);
+    if (this.homeLayout === 'rooms') return rooms.concat(this.roomChips.filter(chip => chip.key === ROOM_ACTIVE_KEY));
+    return rooms;
+  }
+
+  private swipeRoom(event: GestureEvent): void {
+    if (this.showHomeSearch || this.draggingRoomKey || this.isWideScreen || this.isWearable) return;
+    const chips = this.visibleRooms();
+    const keys = chips.map(chip => chip.key).filter(key => key !== ROOM_ACTIVE_KEY);
+    if (keys.length < 2) return;
+    const current = this.selectedRoomKey === ROOM_ACTIVE_KEY ? ROOM_ALL_KEY : this.selectedRoomKey;
+    const next = adjacentRoom(keys, current, event.offsetX, event.offsetY);
+    if (!next) return;
+    this.selectRoom(next);
+    if (this.homeLayout === 'scenes') return;
+    let x = 20;
+    for (const chip of chips) {
+      const width = this.roomChipWidths.get(chip.key) ?? 60;
+      if (chip.key === next) {
+        this.roomScroller.scrollTo({ xOffset: Math.max(0, x + (width - this.screenWidthVp) / 2), yOffset: 0, animation: true });
+        break;
+      }
+      x += width + 18;
+    }
+  }
+
   @Builder
   roomChipBar() {
-    Scroll() {
+    Scroll(this.roomScroller) {
       Row({ space: 18 }) {
-        ForEach(this.homeLayout === 'rooms' ?
-          this.roomChips.filter(chip => chip.key !== ROOM_ACTIVE_KEY).concat(this.roomChips.filter(chip => chip.key === ROOM_ACTIVE_KEY)) :
-          this.roomChips, (chip: RoomChip) => {
+        ForEach(this.visibleRooms(), (chip: RoomChip) => {
           this.roomChip(chip)
         }, (chip: RoomChip) => chip.key)
       }
@@ -3134,132 +3170,6 @@ struct HomePage {
   @Styles
   overviewCardPressedStyle() {
     .backgroundColor(MijiaOverviewCardPressed)
-  }
-
-  /** 按设备型号/名称映射自定义双色质感图标 */
-  private deviceFallbackIcon(device: XiaomiDevice): Resource {
-    const text = `${device.model} ${device.name}`.toLowerCase();
-    if (text.includes('fishbowl') || text.includes('fish-tank') || text.includes('鱼缸')) {
-      return $r('app.media.ic_dev_fishbowl');
-    }
-    if (text.includes('light') || text.includes('lamp') || text.includes('bulb') || text.includes('灯')) {
-      return $r('app.media.ic_dev_light');
-    }
-    if (text.includes('acpartner') || text.includes('airconditioner') || text.includes('air_conditioner') ||
-      text.includes('空调')) {
-      return $r('app.media.ic_dev_ac');
-    }
-    if (text.includes('airpurifier') || text.includes('air_purifier') || text.includes('humidifier') ||
-      text.includes('净化') || text.includes('加湿') || text.includes('除湿')) {
-      return $r('app.media.ic_dev_purifier');
-    }
-    if (text.includes('socket') || text.includes('plug') || text.includes('插座') || text.includes('排插')) {
-      return $r('app.media.ic_dev_plug');
-    }
-    if (text.includes('camera') || text.includes('ipc') || text.includes('cctv') || text.includes('摄像头') ||
-      text.includes('监控')) {
-      return $r('app.media.ic_dev_camera');
-    }
-    if (text.includes('lock') || text.includes('门锁')) {
-      return $r('app.media.ic_dev_lock');
-    }
-    if (text.includes('speaker') || text.includes('sound') || text.includes('aiplayer') || text.includes('音箱') ||
-      text.includes('音响')) {
-      return $r('app.media.ic_dev_speaker');
-    }
-    if (text.includes('curtain') || text.includes('窗帘')) {
-      return $r('app.media.ic_dev_curtain');
-    }
-    if (isRouterDevice(device)) {
-      return $r('app.media.ic_dev_router');
-    }
-    if (text.includes('sensor') || text.includes('传感器') || text.includes('感应')) {
-      return $r('app.media.ic_dev_sensor');
-    }
-    return $r('app.media.ic_dev_generic');
-  }
-
-  /** 按设备型号/名称关键字映射系统符号，避免设备图标全是灯泡 */
-  private deviceSymbol(device: XiaomiDevice): Resource {
-    const text = `${device.model} ${device.name}`.toLowerCase();
-    if (text.includes('fishbowl') || text.includes('fish-tank') || text.includes('鱼缸')) {
-      return $r('sys.symbol.drop_fill');
-    }
-    if (text.includes('acpartner') || text.includes('airconditioner') || text.includes('air_conditioner') ||
-      text.includes('空调')) {
-      return $r('sys.symbol.snowflake');
-    }
-    if (text.includes('humidifier') || text.includes('dehumidifier') || text.includes('加湿') || text.includes('除湿')) {
-      return $r('sys.symbol.drop_fill');
-    }
-    if (text.includes('airpurifier') || text.includes('air_purifier') || text.includes('净化')) {
-      return $r('sys.symbol.air');
-    }
-    if (text.includes('vacuum') || text.includes('rockrobo') || text.includes('mop') || text.includes('扫地') ||
-      text.includes('拖地')) {
-      return $r('sys.symbol.robot');
-    }
-    if (text.includes('camera') || text.includes('ipc') || text.includes('cctv') || text.includes('摄像头') ||
-      text.includes('监控')) {
-      return $r('sys.symbol.video');
-    }
-    if (text.includes('lock') || text.includes('门锁')) {
-      return $r('sys.symbol.lock');
-    }
-    if (text.includes('speaker') || text.includes('sound') || text.includes('aiplayer') || text.includes('play') ||
-      text.includes('音箱') || text.includes('音响')) {
-      return $r('sys.symbol.speaker');
-    }
-    if (text.includes('curtain') || text.includes('窗帘')) {
-      return $r('sys.symbol.curtain');
-    }
-    if (text.includes('socket') || text.includes('plug') || text.includes('插座') || text.includes('排插')) {
-      return $r('sys.symbol.power');
-    }
-    if (isRouterDevice(device)) {
-      return $r('sys.symbol.wifi_router');
-    }
-    if (text.includes('washer') || text.includes('洗衣') || text.includes('烘干')) {
-      return $r('sys.symbol.washer');
-    }
-    if (text.includes('projector') || text.includes('投影')) {
-      return $r('sys.symbol.display');
-    }
-    if (text.includes('tv ') || text.endsWith('tv') || text.includes('television') || text.includes('电视')) {
-      return $r('sys.symbol.display');
-    }
-    if (text.includes('fan') || text.includes('风扇')) {
-      return $r('sys.symbol.wind');
-    }
-    if (text.includes('heater') || text.includes('暖') || text.includes('加热')) {
-      return $r('sys.symbol.thermometer');
-    }
-    if (text.includes('bath') || text.includes('浴') || text.includes('热水器') || text.includes('花洒')) {
-      return $r('sys.symbol.bath');
-    }
-    if (text.includes('toilet') || text.includes('马桶')) {
-      return $r('sys.symbol.toilet');
-    }
-    if (text.includes('fridge') || text.includes('冰箱')) {
-      return $r('sys.symbol.snowflake');
-    }
-    if (text.includes('kettle') || text.includes('烧水') || text.includes('水壶')) {
-      return $r('sys.symbol.thermometer');
-    }
-    if (text.includes('bed') || text.includes('床')) {
-      return $r('sys.symbol.moon_fill');
-    }
-    if (text.includes('sensor') || text.includes('传感器') || text.includes('感应')) {
-      return $r('sys.symbol.signal');
-    }
-    if (text.includes('switch') || text.includes('开关')) {
-      return $r('sys.symbol.light');
-    }
-    if (text.includes('lamp') || text.includes('light') || text.includes('yeelight') || text.includes('bulb') ||
-      text.includes('灯')) {
-      return $r('sys.symbol.lightbulb');
-    }
-    return $r('sys.symbol.lightbulb');
   }
 
   @Builder
@@ -3489,7 +3399,7 @@ struct HomePage {
   }
 
   private sceneRoomMenu(): MenuElement[] {
-    return this.roomChips.filter(chip => chip.key !== ROOM_ACTIVE_KEY).map((chip: RoomChip): MenuElement => {
+    return this.visibleRooms().map((chip: RoomChip): MenuElement => {
       return {
         value: (chip.key === this.selectedRoomKey && !this.offlineOnly ? '✓ ' : '') + chip.name,
         action: () => this.selectRoom(chip.key)
@@ -3740,7 +3650,7 @@ struct HomePage {
         statusText: this.quickStatus(card),
         showStatus: !device.online || (this.quickPowerVersion >= 0 && this.hasQuickSwitch(card)),
         iconUrl: this.deviceIconVersion >= 0 ? this.resolvedDeviceIcon(device) : '',
-        fallbackIcon: this.deviceFallbackIcon(device),
+        fallbackIcon: deviceSymbol(device),
         online: device.online,
         isFavorite: this.isFavoriteDevice(device.did),
         hasQuickSwitch: this.quickPowerVersion >= 0 && this.hasQuickSwitch(card),
@@ -4035,7 +3945,7 @@ struct HomePage {
     Column() {
       Row({ space: 10 }) {
         ForEach(this.sections.offline.slice(0, 2), (card: HomeCard) => {
-          Image(this.resolvedDeviceIcon(card.device) || this.deviceFallbackIcon(card.device))
+          Image(this.resolvedDeviceIcon(card.device) || deviceSymbol(card.device))
             .width(36).height(36).objectFit(ImageFit.Contain)
             .opacity(0.7).accessibilityLevel('no')
         }, (card: HomeCard) => this.cardIdentity(card))
@@ -4076,14 +3986,12 @@ struct HomePage {
     Row({ space: 14 }) {
       Stack({ alignContent: Alignment.Center }) {
         Image(icon)
-          .width(22)
-          .height(22)
+          .width(24)
+          .height(24)
           .objectFit(ImageFit.Contain)
       }
       .width(36)
       .height(36)
-      .borderRadius(12)
-      .backgroundColor(HwColor.accentFill)
 
       Text(label)
         .fontFamily(this.appFontFamily(label))
@@ -4140,6 +4048,63 @@ struct HomePage {
     .onClick(onTap)
   }
 
+  private async pickAvatar(): Promise<void> {
+    try {
+      const result = await new photoAccessHelper.PhotoViewPicker().select({
+        MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE, maxSelectNumber: 1
+      });
+      if (result.photoUris.length) this.draftAvatar = result.photoUris[0];
+    } catch (_err) {
+      this.getUIContext().getPromptAction().showToast({ message: '选择图片失败' });
+    }
+  }
+
+  private async saveProfile(): Promise<void> {
+    if (this.savingProfile || !this.accountUserId) return;
+    this.savingProfile = true;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const user = this.accountUserId;
+    const previous = this.accountAvatarUrl;
+    const name = this.draftNickname.trim();
+    let avatar = this.draftAvatar;
+    try {
+      const store = profileStore(context);
+      if (avatar && avatar !== previous) avatar = await saveAvatar(context.filesDir, avatar);
+      if (name || avatar) store.putSync(user, JSON.stringify([name, avatar]));
+      else store.deleteSync(user);
+      await store.flush();
+      if (previous !== avatar) removeAvatar(context.filesDir, previous);
+      this.editProfile = false;
+      await this.loadAccount();
+    } catch (_err) {
+      this.getUIContext().getPromptAction().showToast({ message: '保存个人资料失败' });
+    } finally {
+      this.savingProfile = false;
+    }
+  }
+
+  @Builder
+  profileSheet() {
+    Column({ space: 16 }) {
+      Text('本机个人资料').fontSize(18).fontWeight(FontWeight.Medium).fontColor(HwColor.textPrimary)
+      Image(this.draftAvatar || this.defaultAvatar)
+        .width(72).height(72).borderRadius(36).objectFit(ImageFit.Cover)
+        .accessibilityText('从相册选择头像').onClick(() => this.pickAvatar())
+      Text('更换头像').fontSize(14).fontColor(HwColor.accentText).onClick(() => this.pickAvatar())
+      TextInput({ text: this.draftNickname, placeholder: '昵称' }).maxLength(32)
+        .onChange((value: string) => { this.draftNickname = value; })
+      Row({ space: 16 }) {
+        Button('恢复默认').layoutWeight(1).backgroundColor(MijiaOverviewCard).fontColor(HwColor.textPrimary)
+          .onClick(() => {
+            this.draftNickname = '';
+            this.draftAvatar = '';
+          })
+        Button('保存').layoutWeight(1).backgroundColor(HwColor.primary).fontColor(Color.White)
+          .onClick(() => this.saveProfile())
+      }.width('100%')
+    }.width('100%').padding(20).enabled(!this.savingProfile)
+  }
+
   @Builder
   mineTabContent() {
     Column({ space: 14 }) {
@@ -4154,7 +4119,7 @@ struct HomePage {
               .borderRadius(28)
               .objectFit(ImageFit.Cover)
           } else {
-            Image($r('app.media.ic_mine_avatar'))
+            Image(this.defaultAvatar)
               .width(56)
               .height(56)
               .borderRadius(28)
@@ -4182,6 +4147,15 @@ struct HomePage {
         .width('100%')
         .padding(18)
         .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          if (!this.accountUserId) return;
+          this.draftNickname = this.accountNickname;
+          this.draftAvatar = this.accountAvatarUrl;
+          this.editProfile = true;
+        })
+        .bindSheet($$this.editProfile, this.profileSheet(), {
+          height: SheetSize.FIT_CONTENT, dragBar: true, backgroundColor: MijiaSheetBackground
+        })
       }
       .alignItems(HorizontalAlign.Start)
       .width('100%')
@@ -4196,7 +4170,7 @@ struct HomePage {
       .clip(true)
 
       Column() {
-        this.mineCustomIconRow($r('app.media.ic_mine_consumable'), '耗材中心', () => {
+        this.mineCustomIconRow($r('app.media.ic_nav_leaf'), '耗材中心', () => {
           FeedbackLogService.recordOperation('UI', '进入耗材中心');
           this.getUIContext().getRouter().pushUrl({ url: 'pages/ConsumablesPage' });
         })
@@ -4206,7 +4180,7 @@ struct HomePage {
           this.getUIContext().getRouter().pushUrl({ url: 'pages/RoomsPage' });
         })
         Divider().color(this.isDarkMode ? '#22FFFFFF' : '#14000000').margin({ left: 66, right: 16 })
-        this.mineCustomIconRow($r('app.media.ic_mine_device'), '设备管理', () => {
+        this.mineCustomIconRow($r('app.media.ic_nav_devices'), '设备管理', () => {
           FeedbackLogService.recordOperation('UI', '进入设备管理页');
           this.pageInfos.pushPathByName('deviceManage', new DeviceManageRouteParam());
         })
@@ -4966,7 +4940,8 @@ struct HomePage {
       title: alert.title,
       roomName: alert.roomName,
       detail: alert.detail,
-      isWarn: alert.level === 'warn',
+      icon: alert.type === 'offline' ? $r('app.media.ic_alert_offline') :
+        (alert.level === 'warn' ? $r('app.media.ic_nav_warn') : $r('app.media.ic_alert_info')),
       isDarkMode: this.isDarkMode,
       glassCardEnabled: this.glassCardEnabled,
       immersiveLightEnabled: this.immersiveLightEnabled,
@@ -5026,15 +5001,13 @@ struct HomePage {
 
       Row({ space: 14 }) {
         Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.ic_scene_create'))
-            .width(22)
-            .height(22)
+          Image($r('app.media.ic_nav_plus'))
+            .width(24)
+            .height(24)
             .objectFit(ImageFit.Contain)
         }
         .width(38)
         .height(38)
-        .borderRadius(12)
-        .backgroundColor(HwColor.accentFill)
 
         Text('创建智能')
           .fontFamily(this.appFontFamily('创建智能'))
@@ -5064,15 +5037,13 @@ struct HomePage {
 
       Row({ space: 14 }) {
         Stack({ alignContent: Alignment.Center }) {
-          Image($r('app.media.ic_scene_night'))
-            .width(22)
-            .height(22)
+          Image($r('app.media.ic_nav_moon'))
+            .width(24)
+            .height(24)
             .objectFit(ImageFit.Contain)
         }
         .width(38)
         .height(38)
-        .borderRadius(12)
-        .backgroundColor(this.isDarkMode ? '#332914' : '#FEF3C7')
 
         Column({ space: 2 }) {
           Text(this.lightsOffing ? '正在关灯…' : '一键关灯')
@@ -5130,7 +5101,7 @@ struct HomePage {
           }, (scene: LocalScene) => scene.sceneId)
         } else {
           Column({ space: 8 }) {
-            Image($r('app.media.ic_scene_create'))
+            Image($r('app.media.ic_nav_plus'))
               .width(34)
               .height(34)
               .objectFit(ImageFit.Contain)
@@ -5188,7 +5159,7 @@ struct HomePage {
         if (!this.scenesLoading && this.scenesError.length === 0 &&
           this.scenesForCategory(this.sceneCategory).length === 0) {
           Column({ space: 8 }) {
-            Image($r('app.media.ic_scene_bolt'))
+            Image($r('app.media.ic_nav_bolt'))
               .width(34)
               .height(34)
               .objectFit(ImageFit.Contain)
@@ -5482,6 +5453,8 @@ struct HomePage {
             }
             .width('100%')
           }
+          .gesture(PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 24 })
+            .onActionEnd((event: GestureEvent) => this.swipeRoom(event)))
           .onDidScroll(() => {
             if (this.homeLayout === 'scenes') {
               this.sceneFilterOffset = Math.max(0, this.homeScroller.currentOffset().yOffset - this.sceneFilterTop);

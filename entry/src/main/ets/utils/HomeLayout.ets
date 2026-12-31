@@ -42,3 +42,9 @@ export function homeSections(cards: HomeCard[], largeTank: boolean, groupOffline
   }
   return { featured, regular, offline, deviceCount: devices.size, offlineCount: offlineDevices.size };
 }
+
+export function adjacentRoom(keys: string[], current: string, dx: number, dy: number): string {
+  const index = keys.indexOf(current);
+  if (index < 0 || Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(dy)) return '';
+  return keys[index + (dx < 0 ? 1 : -1)] ?? '';
+}

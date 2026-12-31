@@ -21,6 +21,7 @@
 
 import { LengthMetrics, uiAppearance } from '@kit.ArkUI';
 import { bundleManager, common, ConfigurationConstant } from '@kit.AbilityKit';
+import { iconFile, iconInstalled, installIcon } from '../services/CustomIcon';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { text } from '@kit.ArkGraphics2D';
@@ -79,6 +80,8 @@ struct AppearanceSettingsPage {
   @State appIcon: string = '';
   @State themeMode: number = AppSettingsStore.getNumber('themeMode', ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
   @State hasAlternateIcons: boolean = false;
+  @State savedIcon: string = '';
+  @State customInstalled: boolean = false;
   @State changingIcon: boolean = false;
   @State backgroundMessage: string = '';
   @State fontMessage: string = '';
@@ -128,6 +131,14 @@ struct AppearanceSettingsPage {
       this.hasAlternateIcons = icons.length > 0;
     } catch (_err) {
       this.hasAlternateIcons = false;
+      return;
+    }
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.savedIcon = fs.accessSync(iconFile(context)) ? 'file://' + iconFile(context) : '';
+      this.customInstalled = this.savedIcon.length > 0 && await iconInstalled(context);
+    } catch (_err) {
+      this.customInstalled = false;
     }
   }
 
@@ -145,9 +156,18 @@ struct AppearanceSettingsPage {
   }
 
   @Builder
-  appIconOption(name: string, label: string, icon: Resource) {
+  appIconOption(name: string, label: string, icon: ResourceStr) {
     Column({ space: 6 }) {
-      Image(icon).width('85%').constraintSize({ maxWidth: 58 }).aspectRatio(1).borderRadius('23%')
+      if (name === 'album') {
+        Stack() {
+          SymbolGlyph($r('sys.symbol.plus')).fontSize(24).fontColor([HwColor.accentText])
+        }
+        .width('85%').constraintSize({ maxWidth: 58 }).aspectRatio(1).borderRadius('23%')
+        .backgroundColor(HwColor.accentFill)
+      } else {
+        Image(icon).width('85%').constraintSize({ maxWidth: 58 }).aspectRatio(1).borderRadius('23%')
+          .objectFit(ImageFit.Cover).clip(true)
+      }
       Text(this.appIcon === name ? '✓ ' + label : label)
         .fontSize(13).fontColor(this.appIcon === name ? HwColor.accentText : HwColor.textPrimary)
     }
@@ -156,9 +176,26 @@ struct AppearanceSettingsPage {
     .borderRadius(14)
     .backgroundColor(this.appIcon === name ? HwColor.accentFill : Color.Transparent)
     .accessibilityGroup(true)
-    .accessibilityText(label + (this.appIcon === name ? '，当前图标' : '，设为桌面图标'))
+    .accessibilityText(name === 'album' ? '从相册选择桌面图标' : name === 'reuse' ? '重新签装上次图标' :
+      label + (this.appIcon === name ? '，当前图标' : '，设为桌面图标'))
     .enabled(!this.changingIcon)
-    .onClick(() => { this.changeAppIcon(name); })
+    .onClick(() => {
+      if (name === 'album') this.pickBackgroundImage('icon');
+      else if (name === 'reuse') this.reuseIcon();
+      else this.changeAppIcon(name);
+    })
+  }
+
+  private async reuseIcon(): Promise<void> {
+    if (this.changingIcon) return;
+    this.changingIcon = true;
+    try {
+      await installIcon(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    } catch (_err) {
+      this.getUIContext().getPromptAction().showToast({ message: '无法签装，请检查轻启是否已安装' });
+    } finally {
+      this.changingIcon = false;
+    }
   }
 
   private fontDir(): string {
@@ -222,7 +259,11 @@ struct AppearanceSettingsPage {
         params: { sourceUri: cropUri, layout: layout }
       });
     } catch (err) {
-      this.backgroundMessage = '选择图片失败';
+      if (layout === 'icon') {
+        this.getUIContext().getPromptAction().showToast({ message: '选择图片失败' });
+      } else {
+        this.backgroundMessage = '选择图片失败';
+      }
     }
   }
 
@@ -948,6 +989,21 @@ struct AppearanceSettingsPage {
                   this.appIconOption('zj_mint', 'ZJ绿', $r('app.media.home_zj_mint'))
                   this.appIconOption('zj_sunset', 'ZJ橙', $r('app.media.home_zj_sunset'))
                 }
+                Row({ space: 4 }) {
+                  if (this.customInstalled) {
+                    this.appIconOption('custom', '自定义', $r('app.media.home_custom'))
+                  } else if (this.savedIcon.length > 0) {
+                    this.appIconOption('reuse', '重新签装', this.savedIcon)
+                  }
+                  this.appIconOption('album', '从相册选', '')
+                  if (!this.customInstalled && !this.savedIcon) {
+                    Blank().layoutWeight(1)
+                  }
+                  Blank().layoutWeight(1)
+                  Blank().layoutWeight(1)
+                }.width('100%').enabled(!this.changingIcon)
+                Text('轻启将自动打开安装包。请沿用原签名，签名不符请取消，勿卸载。')
+                  .fontSize(12).fontColor(HwColor.textSecondary).padding(8)
               }
               .width('100%').padding(8).borderRadius(HwRadius.card)
               .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))

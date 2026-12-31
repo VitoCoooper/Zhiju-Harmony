@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from '@ohos/hypium';
 import { parseXiaomiDevice } from '../main/ets/models/XiaomiHomeModels';
-import { homeSections, isTank, validLayout } from '../main/ets/utils/HomeLayout';
+import { adjacentRoom, homeSections, isTank, validLayout } from '../main/ets/utils/HomeLayout';
 import { HOME_WALLPAPERS, wallpaperSource } from '../main/ets/utils/HomeWallpaper';
 import { HOME_LAYOUTS, homePhotoName, homePhotoScale, isHomePhoto, wallpaperKey } from '../main/ets/storage/HomeWallpaperStore';
 import { HomeCard } from '../main/ets/utils/HomeSwitch';
@@ -14,6 +14,16 @@ export default function homeLayoutTest() {
     const lamp: HomeCard = {
       key: 'b', device: parseXiaomiDevice({ 'did': 'b', 'name': '鱼缸灯', 'model': 'yeelink.light.a', 'isOnline': true })
     };
+    it('swipeUsesRoomOrderAndStopsAtEdges', 0, () => {
+      const keys = ['all', 'kitchen', 'hall'];
+      expect(adjacentRoom(keys, 'kitchen', -70, 3)).assertEqual('hall');
+      expect(adjacentRoom(keys, 'kitchen', 60, 3)).assertEqual('all');
+      expect(adjacentRoom(keys, 'hall', -60, 3)).assertEqual('');
+      expect(adjacentRoom(keys, 'all', 60, 3)).assertEqual('');
+      expect(adjacentRoom(keys, 'all', -60, 80)).assertEqual('');
+      expect(adjacentRoom(keys, 'all', -20, 0)).assertEqual('');
+      expect(adjacentRoom(keys, 'missing', -80, 0)).assertEqual('');
+    });
     it('existingAndInvalidSettingsStayClassic', 0, () => {
       expect(validLayout('')).assertEqual('classic');
       expect(validLayout('unknown')).assertEqual('classic');

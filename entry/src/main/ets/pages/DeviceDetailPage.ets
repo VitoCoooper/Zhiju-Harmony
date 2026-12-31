@@ -58,6 +58,7 @@ import { FeedbackLogService } from '../services/FeedbackLogService';
 import { Logger } from '../utils/Logger';
 import { HwColor, HwRadius, HwSpace, HwSurfaceDark, HwSurfaceLight, MijiaOverviewCard, MijiaOverviewCardPressed, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import { AppBackground } from '../components/AppBackground';
+import { deviceIconService } from '../services/DeviceIconService';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AboutDeviceRouteParam, DeviceDetailRouteParam } from '../models/NavRouteParams';
 import { RoomStore, UserRoom } from '../storage/RoomStore';
@@ -148,6 +149,7 @@ export struct DeviceDetailPage {
   @Prop did: string = '';
   private scroller: Scroller = new Scroller();
   @State deviceName: string = '';
+  @State deviceIconUrl: string = '';
   @StorageProp('temperatureFahrenheit') temperatureFahrenheit: boolean = false;
   @State controls: PropertyControlDescriptor[] = [];
   @State extendedControls: PropertyControlDescriptor[] = [];
@@ -237,9 +239,10 @@ export struct DeviceDetailPage {
   @Builder
   cameraNoticeBanner() {
     Row({ space: 12 }) {
-      Image($r('app.media.ic_dev_camera'))
-        .width(32)
-        .height(32)
+      Image(this.deviceIconUrl || $r('app.media.ic_dev_camera'))
+        .alt($r('app.media.ic_dev_camera'))
+        .width(38)
+        .height(38)
         .objectFit(ImageFit.Contain)
 
       Column({ space: 2 }) {
@@ -381,6 +384,12 @@ export struct DeviceDetailPage {
         throw new Error('未找到设备，请刷新设备列表');
       }
       this.device = device;
+      this.deviceIconUrl = device.icon || deviceIconService.getCachedIconUrl(device.model, context);
+      if (!this.deviceIconUrl) {
+        deviceIconService.resolveIconUrl(device.model, context).then((url: string) => {
+          if (this.device === device) this.deviceIconUrl = url;
+        }).catch(() => {});
+      }
       if (device.model === 'hfjh.fishbowl.m100') {
         const previousDays = AppSettingsStore.getNumber('tankDays.' + this.did, -1);
         if (previousDays === tankMask(previousDays, 127)) this.tankPrevious = [{ key: '8.3', value: previousDays }];
@@ -3496,31 +3505,39 @@ export struct DeviceDetailPage {
   lightHeroHeader() {
     Column({ space: 10 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Column()
-          .width(64)
-          .height(64)
-          .borderRadius(32)
-          .linearGradient({
-            angle: 135,
-            colors: this.lightOrbColors()
-          })
-          .border({
-            width: 1.5,
-            color: this.isMainPowerOn()
-              ? '#80FFFFFF'
-              : (this.isDarkMode ? '#2E3A47' : '#D5E0EB')
-          })
-          .shadow(this.isMainPowerOn()
-            ? { radius: 20, color: '#45FFB830', offsetX: 0, offsetY: 4 }
-            : { radius: 6, color: '#10000000', offsetX: 0, offsetY: 2 })
-        Image($r('app.media.ic_dev_light'))
-          .width(36)
-          .height(36)
-          .objectFit(ImageFit.Contain)
-          .opacity(this.isMainPowerOn() ? 0.98 : 0.45)
+        if (this.deviceIconUrl) {
+          Image(this.deviceIconUrl)
+            .width(76)
+            .height(76)
+            .objectFit(ImageFit.Contain)
+            .onError(() => { this.deviceIconUrl = ''; })
+        } else {
+          Column()
+            .width(64)
+            .height(64)
+            .borderRadius(32)
+            .linearGradient({
+              angle: 135,
+              colors: this.lightOrbColors()
+            })
+            .border({
+              width: 1.5,
+              color: this.isMainPowerOn()
+                ? '#80FFFFFF'
+                : (this.isDarkMode ? '#2E3A47' : '#D5E0EB')
+            })
+            .shadow(this.isMainPowerOn()
+              ? { radius: 20, color: '#45FFB830', offsetX: 0, offsetY: 4 }
+              : { radius: 6, color: '#10000000', offsetX: 0, offsetY: 2 })
+          Image($r('app.media.ic_dev_light'))
+            .width(36)
+            .height(36)
+            .objectFit(ImageFit.Contain)
+            .opacity(this.isMainPowerOn() ? 0.98 : 0.45)
+        }
       }
-      .width(64)
-      .height(64)
+      .width(this.deviceIconUrl ? 76 : 64)
+      .height(this.deviceIconUrl ? 76 : 64)
 
       if (this.isMainPowerOn()) {
         Row({ space: 2 }) {

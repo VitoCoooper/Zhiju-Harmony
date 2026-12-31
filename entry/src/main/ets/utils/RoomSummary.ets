@@ -3,6 +3,7 @@ import { UserRoom } from '../storage/RoomStore';
 
 export interface RoomDeviceEntry {
   model: string;
+  urn?: string;
   did: string;
   name: string;
   online: boolean;

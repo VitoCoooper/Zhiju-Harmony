@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import deviceSymbolTest from './DeviceSymbol.test';
 import homeLayoutTest from './HomeLayout.test';
 import routerTest from './Router.test';
 import localUnitTest from './LocalUnit.test';
@@ -27,6 +28,7 @@ import deviceCompatibility from './compat/DeviceCompatibility.test';
 export default function testsuite() {
   localUnitTest();
   routerTest();
+  deviceSymbolTest();
   homeLayoutTest();
   deviceCompatibility();
 }

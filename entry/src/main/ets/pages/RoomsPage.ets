@@ -133,6 +133,7 @@ struct RoomsPage {
         if (hidden.has(device.did)) continue;
         entries.push({
           model: device.model,
+          urn: device.urn,
           did: device.did,
           name: names[device.did] || device.name,
           online: device.online,
@@ -544,7 +545,7 @@ struct RoomsPage {
   @Builder
   roomDeviceRow(device: RoomDeviceEntry) {
     Row({ space: 12 }) {
-      Image(deviceSymbol(device.model, device.name))
+      Image(deviceSymbol(device))
         .width(40).height(40).objectFit(ImageFit.Contain).opacity(device.online ? 1 : 0.45)
       Column({ space: 2 }) {
         Text(device.name)
@@ -684,7 +685,7 @@ struct RoomsPage {
   @Builder
   addDeviceRow(device: RoomDeviceEntry) {
     Row({ space: 12 }) {
-      Image(deviceSymbol(device.model, device.name))
+      Image(deviceSymbol(device))
         .width(40).height(40).objectFit(ImageFit.Contain).opacity(device.online ? 1 : 0.45)
       Column({ space: 2 }) {
         Text(device.name)

@@ -35,17 +35,13 @@ export struct HomeCloudMessageCard {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
         Image($r('app.media.ic_alert_mail'))
-          .width(20)
-          .height(20)
+          .width(23)
+          .height(23)
           .objectFit(ImageFit.Contain)
           .opacity(this.unread ? 1.0 : 0.6)
       }
       .width(36)
       .height(36)
-      .borderRadius(12)
-      .backgroundColor(this.unread
-        ? HwColor.accentFill
-        : (this.isDarkMode ? '#252E38' : '#F2F4F7'))
       Column({ space: 4 }) {
         Row({ space: 8 }) {
           Text(this.title)
@@ -113,7 +109,7 @@ export struct HomeDeviceAlertCard {
   @Prop title: string = '';
   @Prop roomName: string = '';
   @Prop detail: string = '';
-  @Prop isWarn: boolean = false;
+  @Prop icon: Resource = $r('app.media.ic_alert_info');
   @Prop isDarkMode: boolean = false;
   @Prop glassCardEnabled: boolean = true;
   @Prop immersiveLightEnabled: boolean = true;
@@ -126,17 +122,13 @@ export struct HomeDeviceAlertCard {
   build() {
     Row({ space: 12 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Image(this.isWarn ? $r('app.media.ic_alert_warn') : $r('app.media.ic_alert_info'))
-          .width(20)
-          .height(20)
+        Image(this.icon)
+          .width(23)
+          .height(23)
           .objectFit(ImageFit.Contain)
       }
       .width(36)
       .height(36)
-      .borderRadius(12)
-      .backgroundColor(this.isWarn
-        ? (this.isDarkMode ? '#332914' : '#FEF3C7')
-        : HwColor.accentFill)
       Column({ space: 4 }) {
         Row({ space: 8 }) {
           Text(this.title)

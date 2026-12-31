@@ -19,6 +19,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { iconFile, installIcon } from '../services/CustomIcon';
 import { userMessage } from '../models/XiaomiErrors';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { display } from '@kit.ArkUI';
@@ -51,6 +52,7 @@ struct BackgroundCropPage {
   }
   @StorageProp('statusBarHeight') statusBarHeight: number = 0;
   @StorageProp('screenWidthVp') screenWidthVp: number = 0;
+  private isIcon: boolean = false;
   private layout: string = '';
   @State sourceUri: string = '';
   @State errorMessage: string = '';
@@ -79,6 +81,7 @@ struct BackgroundCropPage {
     FeedbackLogService.setCurrentPage('背景裁剪页');
     const params = this.getUIContext().getRouter().getParams() as Record<string, Object> | undefined;
     const target = String(params?.['layout'] ?? '');
+    this.isIcon = target === 'icon';
     this.layout = HOME_LAYOUTS.includes(target) ? target : '';
     this.sourceUri = params !== undefined ? String(params['sourceUri'] ?? '') : '';
     try {
@@ -88,7 +91,9 @@ struct BackgroundCropPage {
       }
     } catch (_err) {
     }
-    if (this.layout === 'rooms') {
+    if (this.isIcon) {
+      this.cropAspectRatio = 1;
+    } else if (this.layout === 'rooms') {
       this.cropAspectRatio = this.screenWidthVp > 0 ? this.screenWidthVp / (this.statusBarHeight + 230) : 1.5;
     } else if (this.layout === 'scenes') {
       this.cropAspectRatio = this.screenWidthVp > 0 ? this.screenWidthVp / (this.statusBarHeight + 150) : 2;
@@ -279,6 +284,10 @@ struct BackgroundCropPage {
     const packer = image.createImagePacker();
     try {
       pixelMap = await source.createPixelMap({ desiredRegion: region, editable: true });
+      if (this.isIcon) {
+        await pixelMap.scale(512 / region.size.width, 512 / region.size.height);
+        return await packer.packToData(pixelMap, { format: 'image/png', quality: 100 });
+      }
       if (this.layout) {
         const scale = homePhotoScale(this.layout, region.size.width, region.size.height);
         if (scale < 1) await pixelMap.scale(scale, scale);
@@ -308,14 +317,17 @@ struct BackgroundCropPage {
       const data = await this.encodeCrop({ size: { width: iw, height: ih }, x: ix, y: iy });
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const name = this.layout ? homePhotoName(this.layout) : 'background_image_' + Date.now();
-      const destPath = context.filesDir + '/' + name;
+      const destPath = this.isIcon ? iconFile(context) + '.tmp' : context.filesDir + '/' + name;
       const file = await fs.open(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
         if (await fs.write(file.fd, data) !== data.byteLength) throw new Error('图片写入不完整');
       } finally {
         await fs.close(file.fd);
       }
-      if (this.layout) {
+      if (this.isIcon) {
+        await fs.rename(destPath, iconFile(context));
+        await installIcon(context);
+      } else if (this.layout) {
         saveHomeWallpaper(context.filesDir, this.layout, name);
       } else {
         const uri = 'file://' + destPath;
@@ -328,7 +340,7 @@ struct BackgroundCropPage {
       await this.closeResolvedSource();
       this.getUIContext().getRouter().back();
     } catch (err) {
-      this.errorMessage = userMessage(err as Error, '裁剪保存失败');
+      this.errorMessage = this.isIcon ? '生成或打开安装包失败，请检查轻启是否已安装' : userMessage(err as Error, '裁剪保存失败');
     } finally {
       this.saving = false;
     }
@@ -344,14 +356,14 @@ struct BackgroundCropPage {
             if (!this.saving) this.getUIContext().getRouter().back();
           }
         })
-        Text('裁剪背景')
+        Text(this.isIcon ? '裁剪桌面图标' : '裁剪背景')
           .fontFamily(this.appFontFamily('裁剪背景'))
           .fontWeight(this.appFontWeight())
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(Color.White)
           .layoutWeight(1)
-        Text(this.saving ? '保存中...' : '完成')
+        Text(this.saving ? '保存中...' : (this.isIcon ? '轻启签装' : '完成'))
           .fontFamily(this.appFontFamily(this.saving ? '保存中...' : '完成'))
           .fontWeight(this.appFontWeight())
           .fontSize(16)
