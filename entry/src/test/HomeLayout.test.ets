@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { describe, expect, it } from '@ohos/hypium';
 import { parseXiaomiDevice } from '../main/ets/models/XiaomiHomeModels';
-import { adjacentRoom, homeSections, isTank, validLayout } from '../main/ets/utils/HomeLayout';
+import { adjacentRoom, homeSections, isTank, roomPhotoHeight, useFloatingBar, validLayout } from '../main/ets/utils/HomeLayout';
 import { HOME_WALLPAPERS, wallpaperSource } from '../main/ets/utils/HomeWallpaper';
 import { HOME_LAYOUTS, homePhotoName, homePhotoScale, isHomePhoto, wallpaperKey } from '../main/ets/storage/HomeWallpaperStore';
-import { HomeCard } from '../main/ets/utils/HomeSwitch';
+import { confirmedOn, HomeCard } from '../main/ets/utils/HomeSwitch';
 
 export default function homeLayoutTest() {
   describe('HomeLayouts', () => {
@@ -14,6 +14,13 @@ export default function homeLayoutTest() {
     const lamp: HomeCard = {
       key: 'b', device: parseXiaomiDevice({ 'did': 'b', 'name': '鱼缸灯', 'model': 'yeelink.light.a', 'isOnline': true })
     };
+    it('roomPhotoCollapsesOnlyByTheScrolledDistance', 0, () => {
+      expect(roomPhotoHeight(400)).assertEqual(152);
+      expect(roomPhotoHeight(400, 32)).assertEqual(120);
+      expect(roomPhotoHeight(400, 200)).assertEqual(0);
+      expect(roomPhotoHeight(400, -45)).assertEqual(152);
+      expect(roomPhotoHeight(300, 10)).assertEqual(125);
+    });
     it('swipeUsesRoomOrderAndStopsAtEdges', 0, () => {
       const keys = ['all', 'kitchen', 'hall'];
       expect(adjacentRoom(keys, 'kitchen', -70, 3)).assertEqual('hall');
@@ -23,6 +30,13 @@ export default function homeLayoutTest() {
       expect(adjacentRoom(keys, 'all', -60, 80)).assertEqual('');
       expect(adjacentRoom(keys, 'all', -20, 0)).assertEqual('');
       expect(adjacentRoom(keys, 'missing', -80, 0)).assertEqual('');
+    });
+    it('bottomBarFollowsLayoutUntilTheUserChoosesAStyle', 0, () => {
+      for (const layout of HOME_LAYOUTS) {
+        expect(useFloatingBar('auto', layout)).assertEqual(layout === 'classic');
+        expect(useFloatingBar('fixed', layout)).assertFalse();
+        expect(useFloatingBar('floating', layout)).assertTrue();
+      }
     });
     it('existingAndInvalidSettingsStayClassic', 0, () => {
       expect(validLayout('')).assertEqual('classic');
@@ -97,6 +111,20 @@ export default function homeLayoutTest() {
       expect(sections.regular[0].key).assertEqual(lamp.key);
       expect(homeSections([], true, true).deviceCount).assertEqual(0);
     });
+    it('activeFilterAndOverviewShareOnlyConfirmedOnlineChannels', 0, () => {
+      const panel = parseXiaomiDevice({ 'did': 'p', 'isOnline': true });
+      const cards: HomeCard[] = [{ device: panel, key: 'p#2.1' }, { device: panel, key: 'p#3.1' }];
+      const states: Record<string, boolean> = { 'p#2.1': true, 'p#3.1': true };
+      const confirmed = new Set<string>();
+      expect(cards.some(card => confirmedOn(card, states, confirmed))).assertFalse();
+      confirmed.add('p#3.1');
+      expect(cards.filter(card => confirmedOn(card, states, confirmed)).length).assertEqual(1);
+      confirmed.add('p#2.1');
+      expect(homeSections(cards.filter(card => confirmedOn(card, states, confirmed)), false, false).deviceCount).assertEqual(1);
+      panel.online = false;
+      expect(cards.some(card => confirmedOn(card, states, confirmed))).assertFalse();
+    });
+
     it('offlineGroupPreservesSwitchKeysAndCountsDevicesOnce', 0, () => {
       const panel = parseXiaomiDevice({ 'did': 'p', 'isOnline': false });
       const cards: HomeCard[] = [{ device: panel, key: 'p#2.1' }, lamp, { device: panel, key: 'p#3.1' }];

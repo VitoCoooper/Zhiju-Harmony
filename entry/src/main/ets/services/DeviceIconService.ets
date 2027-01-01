@@ -25,7 +25,7 @@ export class DeviceIconService {
   private readonly transientFailAt: Map<string, number> = new Map();
   private readonly inFlight: Map<string, Promise<string>> = new Map();
 
-  getCachedIconUrl(model: string, context: common.UIAbilityContext): string {
+  getCachedIconUrl(model: string, context: common.Context): string {
     const key = model.trim();
     if (key.length === 0) {
       return '';
@@ -43,7 +43,7 @@ export class DeviceIconService {
     return '';
   }
 
-  hasCacheEntry(model: string, context: common.UIAbilityContext): boolean {
+  hasCacheEntry(model: string, context: common.Context): boolean {
     const key = model.trim();
     if (key.length === 0) {
       return true;
@@ -72,7 +72,7 @@ export class DeviceIconService {
     return false;
   }
 
-  async resolveIconUrl(model: string, context: common.UIAbilityContext): Promise<string> {
+  async resolveIconUrl(model: string, context: common.Context): Promise<string> {
     const key = model.trim();
     if (key.length === 0) {
       return '';
@@ -93,7 +93,7 @@ export class DeviceIconService {
     }
   }
 
-  private async fetchAndCache(model: string, context: common.UIAbilityContext): Promise<string> {
+  private async fetchAndCache(model: string, context: common.Context): Promise<string> {
     try {
       const encoded = encodeURIComponent(model);
       const response = await XiaomiHttpClient.get(`${MIJIA_SPEC_BASE_URL}${encoded}`);

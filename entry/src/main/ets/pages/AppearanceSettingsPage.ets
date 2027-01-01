@@ -36,14 +36,11 @@ import { AppSettingsStore } from '../storage/AppSettingsStore';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { Haptic } from '../utils/Haptic';
 import {
-  cardBlurStyle,
-  cardGlassBorderColor,
-  cardGlassBorderWidth,
-  cardMaterialModifier,
   describeSystemMaterialStatus,
   headerBarBackground,
   headerBarBlurStyle,
-  surfaceCardBackground
+  surfaceCardBackground,
+  SurfaceCardModifier
 } from '../utils/SystemMaterial';
 
 @Entry
@@ -69,6 +66,7 @@ struct AppearanceSettingsPage {
   @StorageProp('homeWallpapers') homeWallpapers: Record<string, string> = {};
   @State private editingLayout: string = 'classic';
   @StorageProp('homeLayout') @Watch('syncEditingLayout') homeLayout: string = 'classic';
+  @StorageLink('bottomBarStyle') bottomBarStyle: string = 'auto';
 
   private syncEditingLayout(): void {
     this.editingLayout = this.homeLayout;
@@ -113,13 +111,19 @@ struct AppearanceSettingsPage {
     }
   }
 
+  private changeBottomBar(style: string): void {
+    if (style === this.bottomBarStyle) return;
+    AppSettingsStore.setString('bottomBarStyle', style);
+    this.bottomBarStyle = style;
+  }
+
   @Builder
-  themeOption(label: string, mode: ConfigurationConstant.ColorMode) {
+  appearanceOption(label: string, selected: () => boolean, select: () => void) {
     Text(label).layoutWeight(1).height(40).fontSize(14).textAlign(TextAlign.Center)
-      .fontColor(this.themeMode === mode ? HwColor.accentText : HwColor.textSecondary)
-      .borderRadius(10).backgroundColor(this.themeMode === mode ? HwColor.accentFill : Color.Transparent)
-      .accessibilityText(label + (this.themeMode === mode ? '，已选' : ''))
-      .onClick(() => this.changeTheme(mode))
+      .fontColor(selected() ? HwColor.accentText : HwColor.textSecondary)
+      .borderRadius(10).backgroundColor(selected() ? HwColor.accentFill : Color.Transparent)
+      .accessibilityText(label + (selected() ? '，已选' : ''))
+      .onClick(() => select())
   }
 
   private async readAppIcon(): Promise<void> {
@@ -560,13 +564,7 @@ struct AppearanceSettingsPage {
     .width('100%')
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
-    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
     .opacity(this.autoMultiColumn ? 0.55 : 1)
     .clip(true)
   }
@@ -837,9 +835,20 @@ struct AppearanceSettingsPage {
 
             this.sectionTitle('深色模式')
             Row({ space: 3 }) {
-              this.themeOption('跟随系统', ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET)
-              this.themeOption('始终浅色', ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT)
-              this.themeOption('始终深色', ConfigurationConstant.ColorMode.COLOR_MODE_DARK)
+              this.appearanceOption('跟随系统', () => this.themeMode === ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET,
+                () => this.changeTheme(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET))
+              this.appearanceOption('始终浅色', () => this.themeMode === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT,
+                () => this.changeTheme(ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT))
+              this.appearanceOption('始终深色', () => this.themeMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK,
+                () => this.changeTheme(ConfigurationConstant.ColorMode.COLOR_MODE_DARK))
+            }.width('100%').padding(4).borderRadius(HwRadius.card)
+            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
+
+            this.sectionTitle('底部导航栏')
+            Row({ space: 3 }) {
+              this.appearanceOption('跟随布局', () => this.bottomBarStyle === 'auto', () => this.changeBottomBar('auto'))
+              this.appearanceOption('固定', () => this.bottomBarStyle === 'fixed', () => this.changeBottomBar('fixed'))
+              this.appearanceOption('悬浮', () => this.bottomBarStyle === 'floating', () => this.changeBottomBar('floating'))
             }.width('100%').padding(4).borderRadius(HwRadius.card)
             .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
 
@@ -890,13 +899,7 @@ struct AppearanceSettingsPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-            .border({
-              width: cardGlassBorderWidth(this.glassCardEnabled),
-              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-            })
-            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -925,13 +928,7 @@ struct AppearanceSettingsPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-            .border({
-              width: cardGlassBorderWidth(this.glassCardEnabled),
-              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-            })
-            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -959,13 +956,7 @@ struct AppearanceSettingsPage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-            .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-            .border({
-              width: cardGlassBorderWidth(this.glassCardEnabled),
-              color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-            })
-            .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .clip(true)
 
             if (this.hasAlternateIcons) {
@@ -1033,13 +1024,7 @@ struct AppearanceSettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .bindMenu(this.fontModeMenu())
 
@@ -1066,13 +1051,7 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(true))
 
@@ -1098,13 +1077,7 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
                 .bindMenu(this.fontFamilyMenu(false))
 
@@ -1130,13 +1103,7 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
                 .onClick(() => {
                   this.uploadFont();
@@ -1166,13 +1133,7 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
                 .onClick(() => {
                   this.getUIContext().getRouter().pushUrl({ url: 'pages/FontManagePage' });
@@ -1201,13 +1162,7 @@ struct AppearanceSettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .bindMenu(this.fontSizeModeMenu())
 
@@ -1239,13 +1194,7 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
               }
 
@@ -1271,13 +1220,7 @@ struct AppearanceSettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .bindMenu(this.fontWeightModeMenu())
 
@@ -1309,13 +1252,7 @@ struct AppearanceSettingsPage {
                 .width('100%')
                 .padding(HwSpace.lg)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
               }
 

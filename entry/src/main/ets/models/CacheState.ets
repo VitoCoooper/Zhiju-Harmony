@@ -25,6 +25,12 @@ export enum DataSourceState {
   STALE = 'stale'
 }
 
+export function cacheNotice(state: DataSourceState): string {
+  if (state === DataSourceState.STALE) return '刷新失败，缓存可能已过期';
+  if (state === DataSourceState.CACHED) return '刷新失败，显示最近缓存';
+  return '';
+}
+
 export interface XiaomiHomeSnapshot {
   state: DataSourceState;
   uid: string;

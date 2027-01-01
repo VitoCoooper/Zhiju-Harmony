@@ -32,14 +32,18 @@ import { holdingHandService } from '../services/HoldingHandService';
 import { HarmonyShareService } from '../services/HarmonyShareService';
 import { WidgetSyncService } from '../services/WidgetSyncService';
 import {
-  cardBlurStyle,
-  cardGlassBorderColor,
-  cardGlassBorderWidth,
-  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
-  surfaceCardBackground
+  SurfaceCardModifier
 } from '../utils/SystemMaterial';
+
+interface SettingToggle {
+  title: string;
+  description: string;
+  isOn: boolean;
+  disabled?: boolean;
+  onChange: (isOn: boolean) => void;
+}
 
 @Entry
 @Component
@@ -131,6 +135,7 @@ struct SettingsPage {
       saveHomeWallpaper(filesDir, layout, '');
     }
     AppSettingsStore.delete('homeLayout');
+    AppSettingsStore.delete('bottomBarStyle');
     AppSettingsStore.delete('tankLargeCard');
     AppSettingsStore.delete('cardsFromTop');
     AppSettingsStore.delete('homeSmoothSwitch');
@@ -164,6 +169,7 @@ struct SettingsPage {
     AppStorage.setOrCreate('fontWeightValue', 400);
     AppStorage.setOrCreate('immersiveLightEnabled', true);
     AppStorage.setOrCreate('homeLayout', 'classic');
+    AppStorage.setOrCreate('bottomBarStyle', 'auto');
     AppStorage.setOrCreate('tankLargeCard', false);
     AppStorage.setOrCreate('cardsFromTop', true);
     AppStorage.setOrCreate('homeSmoothSwitch', false);
@@ -263,6 +269,35 @@ struct SettingsPage {
     }
   }
 
+  @Builder
+  toggleRow($$: SettingToggle) {
+    Row({ space: 12 }) {
+      Column({ space: 4 }) {
+        Text($$.title)
+          .fontFamily(this.appFontFamily($$.title))
+          .fontWeight(this.appFontWeight())
+          .fontSize(15)
+          .fontColor($$.disabled ? HwColor.textSecondary : HwColor.textPrimary)
+        Text($$.description)
+          .fontFamily(this.appFontFamily($$.description))
+          .fontWeight(this.appFontWeight())
+          .fontSize(12)
+          .fontColor(MijiaOverviewCardText)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: $$.isOn })
+        .selectedColor(HwColor.primary)
+        .enabled(!$$.disabled)
+        .onChange((isOn: boolean) => $$.onChange(isOn))
+    }
+    .width('100%')
+    .padding(HwSpace.lg)
+    .borderRadius(HwRadius.card)
+    .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
+    .clip(true)
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       AppBackground()
@@ -276,7 +311,7 @@ struct SettingsPage {
                   .fontFamily(this.appFontFamily(this.clearMessage))
                   .fontWeight(this.appFontWeight())
                   .fontSize(13)
-                  .fontColor(HwColor.primary)
+                  .fontColor(HwColor.accentText)
                   .width('100%')
                   .padding({ left: 4, right: 4 })
               }
@@ -304,367 +339,113 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/WidgetManagePage' }).catch((): void => {
                 });
               })
 
-              // 隐藏离线设备
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('隐藏离线设备')
-                    .fontFamily(this.appFontFamily('隐藏离线设备'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('首页不显示离线设备')
-                    .fontFamily(this.appFontFamily('首页不显示离线设备'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '隐藏离线设备',
+                description: '首页不显示离线设备',
+                isOn: this.hideOfflineDevices,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('hideOfflineDevices', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.hideOfflineDevices })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('hideOfflineDevices', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 智感握姿单手适配
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('智感握姿单手适配')
-                    .fontFamily(this.appFontFamily('智感握姿单手适配'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text(`左手握持时电源与执行钮自动靠左（当前：${this.holdingHandStatusText}）`)
-                    .fontFamily(this.appFontFamily(`左手握持时电源与执行钮自动靠左（当前：${this.holdingHandStatusText}）`))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '智感握姿单手适配',
+                description: `左手握持时电源与执行钮自动靠左（当前：${this.holdingHandStatusText}）`,
+                isOn: this.smartHoldingEnabled,
+                onChange: (isOn: boolean) => {
+                  this.smartHoldingEnabled = isOn;
+                  AppSettingsStore.setBoolean('smartHoldingEnabled', isOn);
+                  holdingHandService.setEnabled(isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.smartHoldingEnabled })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.smartHoldingEnabled = isOn;
-                    AppSettingsStore.setBoolean('smartHoldingEnabled', isOn);
-                    holdingHandService.setEnabled(isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
               // 碰一碰与隔空传送（HarmonyOS ShareKit 原生能力）
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('碰一碰与隔空传送')
-                    .fontFamily(this.appFontFamily('碰一碰与隔空传送'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('在设备详情页碰一碰手机或隔空一抓，快速分享设备状态与快捷指令')
-                    .fontFamily(this.appFontFamily('在设备详情页碰一碰手机或隔空一抓，快速分享设备状态与快捷指令'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '碰一碰与隔空传送',
+                description: '在设备详情页碰一碰手机或隔空一抓，快速分享设备状态与快捷指令',
+                isOn: this.harmonyShareEnabled,
+                onChange: (isOn: boolean) => {
+                  this.harmonyShareEnabled = isOn;
+                  AppSettingsStore.setBoolean('harmonyShareEnabled', isOn);
+                  if (isOn) {
+                    HarmonyShareService.startListening();
+                  } else {
+                    HarmonyShareService.stopListening();
+                  }
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.harmonyShareEnabled })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.harmonyShareEnabled = isOn;
-                    AppSettingsStore.setBoolean('harmonyShareEnabled', isOn);
-                    if (isOn) {
-                      HarmonyShareService.startListening();
-                    } else {
-                      HarmonyShareService.stopListening();
-                    }
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 优先局域网控制
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('优先局域网控制')
-                    .fontFamily(this.appFontFamily('优先局域网控制'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('同 Wi-Fi 下优先直连设备，失败自动回退云端')
-                    .fontFamily(this.appFontFamily('同 Wi-Fi 下优先直连设备，失败自动回退云端'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '优先局域网控制',
+                description: '同 Wi-Fi 下优先直连设备，失败自动回退云端',
+                isOn: this.preferLanControl,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('preferLanControl', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.preferLanControl })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('preferLanControl', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 显示概览卡片
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('显示概览卡片')
-                    .fontFamily(this.appFontFamily('显示概览卡片'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('关闭后首页不显示温度/湿度等概览卡片')
-                    .fontFamily(this.appFontFamily('关闭后首页不显示温度/湿度等概览卡片'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '显示概览卡片',
+                description: '关闭后首页不显示温度/湿度等概览卡片',
+                isOn: this.showOverviewCards,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('showOverviewCards', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.showOverviewCards })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('showOverviewCards', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 按房间排序
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('按房间排序')
-                    .fontFamily(this.appFontFamily('按房间排序'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('首页设备按本地房间分组排序')
-                    .fontFamily(this.appFontFamily('首页设备按本地房间分组排序'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '按房间排序',
+                description: '首页设备按本地房间分组排序',
+                isOn: this.sortDevicesByRoom,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('sortDevicesByRoom', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.sortDevicesByRoom })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('sortDevicesByRoom', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 平滑切换
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('平滑切换')
-                    .fontFamily(this.appFontFamily('平滑切换'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(this.pcLayoutEnabled ? HwColor.textSecondary : HwColor.textPrimary)
-                  Text(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '底栏切换带平滑动效')
-                    .fontFamily(this.appFontFamily(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '底栏切换带平滑动效'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '平滑切换',
+                description: this.pcLayoutEnabled ? '侧边导航布局下不可用' : '底栏切换带平滑动效',
+                isOn: this.homeSmoothSwitch,
+                disabled: this.pcLayoutEnabled,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('homeSmoothSwitch', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.homeSmoothSwitch })
-                  .selectedColor(HwColor.primary)
-                  .enabled(!this.pcLayoutEnabled)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('homeSmoothSwitch', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
               // 华氏度
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('温度以华氏度℉')
-                    .fontFamily(this.appFontFamily('温度以华氏度℉'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('所有温度以华氏度显示')
-                    .fontFamily(this.appFontFamily('所有温度以华氏度显示'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '温度以华氏度℉',
+                description: '所有温度以华氏度显示',
+                isOn: this.temperatureFahrenheit,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('temperatureFahrenheit', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.temperatureFahrenheit })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('temperatureFahrenheit', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 温度额外显示单位
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('温度额外显示单位')
-                    .fontFamily(this.appFontFamily('温度额外显示单位'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('温度数值后显示°C/°F单位')
-                    .fontFamily(this.appFontFamily('温度数值后显示°C/°F单位'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '温度额外显示单位',
+                description: '温度数值后显示°C/°F单位',
+                isOn: this.temperatureShowUnit,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('temperatureShowUnit', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.temperatureShowUnit })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('temperatureShowUnit', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
-              // 信息页显示更多内容
-              Row({ space: 12 }) {
-                Column({ space: 4 }) {
-                  Text('信息页显示更多内容')
-                    .fontFamily(this.appFontFamily('信息页显示更多内容'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(15)
-                    .fontColor(HwColor.textPrimary)
-                  Text('卡片显示设备数与平均值')
-                    .fontFamily(this.appFontFamily('卡片显示设备数与平均值'))
-                    .fontWeight(this.appFontWeight())
-                    .fontSize(12)
-                    .fontColor(MijiaOverviewCardText)
+              this.toggleRow({
+                title: '信息页显示更多内容',
+                description: '卡片显示设备数与平均值',
+                isOn: this.infoShowMoreContent,
+                onChange: (isOn: boolean) => {
+                  this.updateBoolean('infoShowMoreContent', isOn);
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.infoShowMoreContent })
-                  .selectedColor(HwColor.primary)
-                  .onChange((isOn: boolean) => {
-                    this.updateBoolean('infoShowMoreContent', isOn);
-                  })
-              }
-              .width('100%')
-              .padding(HwSpace.lg)
-              .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
               })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-              .clip(true)
 
               // 自动刷新间隔
               Row({ space: 12 }) {
@@ -697,13 +478,7 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
 
               // 背景与外观（自定义背景、字体等）
@@ -730,13 +505,7 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .onClick(() => {
                 this.getUIContext().getRouter().pushUrl({ url: 'pages/AppearanceSettingsPage' });
@@ -765,13 +534,7 @@ struct SettingsPage {
               .width('100%')
               .padding(HwSpace.lg)
               .borderRadius(HwRadius.card)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .onClick(() => {
                 this.showClearAllDialog();
@@ -779,80 +542,32 @@ struct SettingsPage {
 
               // 大屏布局
               if (this.isLargeScreen || this.screenWidthVp >= 840) {
-                Row({ space: 12 }) {
-                  Column({ space: 4 }) {
-                    Text('自动多栏')
-                      .fontFamily(this.appFontFamily('自动多栏'))
-                      .fontWeight(this.appFontWeight())
-                      .fontSize(15)
-                      .fontColor(this.pcLayoutEnabled ? HwColor.textSecondary : HwColor.textPrimary)
-                    Text(this.pcLayoutEnabled ? '侧边导航布局下不可用' : '宽屏时在右侧打开设备详情')
-                      .fontFamily(this.appFontFamily('宽屏时在右侧打开设备详情'))
-                      .fontWeight(this.appFontWeight())
-                      .fontSize(12)
-                      .fontColor(MijiaOverviewCardText)
+                this.toggleRow({
+                  title: '自动多栏',
+                  description: this.pcLayoutEnabled ? '侧边导航布局下不可用' : '宽屏时在右侧打开设备详情',
+                  isOn: this.autoMultiColumn,
+                  disabled: this.pcLayoutEnabled,
+                  onChange: (isOn: boolean) => {
+                    this.setAutoMultiColumn(isOn);
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.autoMultiColumn })
-                    .selectedColor(HwColor.primary)
-                    .enabled(!this.pcLayoutEnabled)
-                    .onChange((isOn: boolean) => {
-                      this.setAutoMultiColumn(isOn);
-                    })
-                }
-                .width('100%')
-                .padding(HwSpace.lg)
-                .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-                .clip(true)
+                })
 
-                Row({ space: 12 }) {
-                  Column({ space: 4 }) {
-                    Text('侧边导航布局')
-                      .fontFamily(this.appFontFamily('侧边导航布局'))
-                      .fontWeight(this.appFontWeight())
-                      .fontSize(15)
-                      .fontColor(HwColor.textPrimary)
-                    Text(this.is2in1 ? 'PC 侧边导航样式（2in1 默认开启）' : 'PC 侧边导航样式（平板默认关闭）')
-                      .fontFamily(this.appFontFamily('PC 侧边导航样式'))
-                      .fontWeight(this.appFontWeight())
-                      .fontSize(12)
-                      .fontColor(MijiaOverviewCardText)
+                this.toggleRow({
+                  title: '侧边导航布局',
+                  description: this.is2in1 ? 'PC 侧边导航样式（2in1 默认开启）' : 'PC 侧边导航样式（平板默认关闭）',
+                  isOn: this.pcLayoutEnabled,
+                  onChange: (isOn: boolean) => {
+                    this.pcLayoutEnabled = isOn;
+                    this.updateBoolean('pcLayoutEnabled', isOn);
+                    if (isOn && this.autoMultiColumn) {
+                      this.setAutoMultiColumn(false);
+                    }
+                    if (isOn && this.homeSmoothSwitch) {
+                      this.homeSmoothSwitch = false;
+                      this.updateBoolean('homeSmoothSwitch', false);
+                    }
                   }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.pcLayoutEnabled })
-                    .selectedColor(HwColor.primary)
-                    .onChange((isOn: boolean) => {
-                      this.pcLayoutEnabled = isOn;
-                      this.updateBoolean('pcLayoutEnabled', isOn);
-                      if (isOn && this.autoMultiColumn) {
-                        this.setAutoMultiColumn(false);
-                      }
-                      if (isOn && this.homeSmoothSwitch) {
-                        this.homeSmoothSwitch = false;
-                        this.updateBoolean('homeSmoothSwitch', false);
-                      }
-                    })
-                }
-                .width('100%')
-                .padding(HwSpace.lg)
-                .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-              .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-              .border({
-                width: cardGlassBorderWidth(this.glassCardEnabled),
-                color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-              })
-              .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
-                .clip(true)
+                })
               }
             }
             .width('100%')

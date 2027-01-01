@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.vitocoooper.zhiju",
     "vendor": "vitocoooper",
-    "versionCode": 1001401,
-    "versionName": "1.4.1",
+    "versionCode": 1001500,
+    "versionName": "1.5.0",
     "icon": "$media:home_mark",
     "alternateIcons": [
       { "name": "night", "icon": "$media:home_night" },

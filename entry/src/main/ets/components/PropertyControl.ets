@@ -29,15 +29,14 @@ import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardPressed
 import { isCelsiusUnit, celsiusToFahrenheit, fahrenheitToCelsius } from '../utils/TemperatureDisplay';
 import { IconCircleButton } from './IconCircleButton';
 import { LuminousParticleSlider, LuminousSliderKind } from './LuminousParticleSlider';
+import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { Haptic } from '../utils/Haptic';
 import {
   buildCardSystemMaterial,
   cardBlurStyle,
-  cardGlassBorderColor,
-  cardGlassBorderWidth,
-  cardMaterialModifier,
   safeMaterialModifier,
-  surfaceCardBackground
+  surfaceCardBackground,
+  SurfaceCardModifier
 } from '../utils/SystemMaterial';
 
 @Component
@@ -47,22 +46,9 @@ export struct PropertyControl {
   @StorageLink('fontFamilyZh') fontFamilyZh: string = 'system';
 
   private appFontFamily(content: string): string {
-    if (this.fontMode !== 'custom') {
-      return '';
-    }
-    const family = this.hasCjk(content) ? this.fontFamilyZh : this.fontFamilyEn;
-    return family === 'system' || family.length === 0 ? '' : family;
+    return resolveAppFontFamily(content, this.fontMode, this.fontFamilyZh, this.fontFamilyEn);
   }
 
-  private hasCjk(content: string): boolean {
-    for (let i = 0; i < content.length; i++) {
-      const code = content.charCodeAt(i);
-      if (code >= 0x4E00 && code <= 0x9FFF) {
-        return true;
-      }
-    }
-    return false;
-  }
   @StorageLink('fontWeightMode') fontWeightMode: string = 'system';
   @StorageLink('fontWeightValue') fontWeightValue: number = 400;
 
@@ -187,19 +173,6 @@ export struct PropertyControl {
     }
   }
 
-  private changeSlider(value: number, mode: SliderChangeMode): void {
-    if (mode !== SliderChangeMode.End && mode !== SliderChangeMode.Click) {
-      this.sliderPreview = value;
-      return;
-    }
-    this.sliderPreview = undefined;
-    const stepped = this.isSteppedControl();
-    const previous = stepped ? this.lastDisplayValue() : this.numberOf(this.lastValue);
-    if (!this.hasValue() || value !== previous) {
-      this.onChanged(stepped ? this.commitDisplayValue(value) : this.roundStepValue(value));
-    }
-  }
-
   private stepSteppedValue(direction: number): void {
     if (!this.control.writable || !this.hasValue()) {
       return;
@@ -299,13 +272,7 @@ export struct PropertyControl {
       .justifyContent(FlexAlign.SpaceBetween)
       .padding(HwSpace.md)
       .borderRadius(HwRadius.card)
-      .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-      .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-      .border({
-        width: cardGlassBorderWidth(this.glassCardEnabled),
-        color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-      })
-      .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+      .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
       .clip(true)
       .enabled(!this.busy)
       .stateStyles({ pressed: this.cardPressedStyle })

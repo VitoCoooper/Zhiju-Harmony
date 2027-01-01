@@ -13,6 +13,24 @@
     { "name": "zhiju_text_secondary", "value": "#A5B1C1" },
     { "name": "zhiju_pressed", "value": "#252E38" },
     { "name": "zhiju_sheet", "value": "#1A222B" },
-    { "name": "zhiju_glass", "value": "#212B36" }
+    { "name": "zhiju_glass", "value": "#212B36" },
+    { "name": "widget_home_start", "value": "#172F47" },
+    { "name": "widget_home_mid", "value": "#152638" },
+    { "name": "widget_home_end", "value": "#101C29" },
+    { "name": "widget_scene_start", "value": "#1D345C" },
+    { "name": "widget_scene_mid", "value": "#192B46" },
+    { "name": "widget_scene_end", "value": "#111E31" },
+    { "name": "widget_tile", "value": "#F0233242" },
+    { "name": "widget_border", "value": "#1FFFFFFF" },
+    { "name": "widget_sensor_tile", "value": "#F41F3143" },
+    { "name": "widget_sensor_name", "value": "#BBCEE2" },
+    { "name": "widget_sensor_value", "value": "#ECF6FF" },
+    { "name": "widget_humidity", "value": "#85D9F5" },
+    { "name": "widget_time", "value": "#A5BACD" },
+    { "name": "widget_switch_off", "value": "#24FFFFFF" },
+    { "name": "widget_switch_label", "value": "#D3DFED" },
+    { "name": "widget_on", "value": "#62E2B9" },
+    { "name": "widget_reading", "value": "#8CDAFF" },
+    { "name": "widget_secondary", "value": "#B1C0D2" }
   ]
 }

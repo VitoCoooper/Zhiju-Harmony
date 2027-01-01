@@ -10,13 +10,20 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { formBindingData, formProvider } from '@kit.FormKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { http } from '@kit.NetworkKit';
+import { deviceIconService } from './DeviceIconService';
 import { DataSourceState } from '../models/CacheState';
-import { isRouterDevice, ALL_HOMES_ID, XiaomiHome, XiaomiDevice, XiaomiScene } from '../models/XiaomiHomeModels';
+import { isLightDevice, isRouterDevice, ALL_HOMES_ID, XiaomiHome, XiaomiDevice, XiaomiScene } from '../models/XiaomiHomeModels';
 import { DevicePropertyParam } from '../controllers/DeviceTransport';
-import { xiaomiDataService } from './XiaomiDataService';
+import { DeviceController } from '../controllers/DeviceController';
+import { LanDeviceTransport } from '../lan/LanDeviceTransport';
+import { WidgetLanStorage, widgetLanInfo } from '../storage/WidgetLanStorage';
+import { XiaomiDataService } from './XiaomiDataService';
 import { snapshotDevices } from '../repositories/XiaomiHomeRepository';
 import { findPrimaryPower, switchState } from '../components/CapabilityRenderer';
 import { REMOVED_KEY } from '../storage/DeviceRemovalStore';
+import { setWidgetPower } from '../utils/WidgetAction';
 import { Logger } from '../utils/Logger';
 import {
   widgetDeviceOrder, widgetDevices, visiblePins, widgetSensorTargets, isEnvironmentSensorDevice,
@@ -63,6 +70,11 @@ export interface CachedWidgetScene {
 }
 
 export interface WidgetPayload {
+  dev1Lit: boolean;
+  dev1Photo: string;
+  dev2Lit: boolean;
+  dev2Photo: string;
+  formImages?: Record<string, number>;
   homeName: string;
   onlineCount: number;
   totalCount: number;
@@ -71,6 +83,7 @@ export interface WidgetPayload {
   dev1Name: string;
   dev1Sub: string;
   dev1CanToggle: boolean;
+  dev1Pending: boolean;
   dev1IsOn: boolean;
   dev1Known: boolean;
   dev1HasSensor: boolean;
@@ -81,6 +94,7 @@ export interface WidgetPayload {
   dev2Name: string;
   dev2Sub: string;
   dev2CanToggle: boolean;
+  dev2Pending: boolean;
   dev2IsOn: boolean;
   dev2Known: boolean;
   dev2HasSensor: boolean;
@@ -116,8 +130,58 @@ interface StoredQuickPowerProp {
   used: boolean;
 }
 
+interface WidgetLanConnection {
+  transport: LanDeviceTransport;
+  current: boolean;
+}
+
 export class WidgetSyncService {
-  private static pendingSwitches: Set<string> = new Set<string>();
+  private static readonly loadingPhotos = new Set<string>();
+
+  private static photoKey(context: common.Context, device: XiaomiDevice | undefined): string {
+    if (!device || !/^[a-zA-Z0-9._-]{1,120}$/.test(device.model)) return '';
+    const key = 'widget_' + device.model.replace(/\./g, '_');
+    const path = context.cacheDir + '/' + key;
+    if (fs.accessSync(path)) return key;
+    if (!WidgetSyncService.loadingPhotos.has(key)) {
+      WidgetSyncService.loadingPhotos.add(key);
+      WidgetSyncService.cachePhoto(context, device, path).finally(() => {
+        WidgetSyncService.loadingPhotos.delete(key);
+      });
+    }
+    return '';
+  }
+
+  private static async cachePhoto(context: common.Context, device: XiaomiDevice, path: string): Promise<void> {
+    const request = http.createHttp();
+    try {
+      const url = device.icon || await deviceIconService.resolveIconUrl(device.model, context);
+      if (!/^https:\/\/(?:img\.miot-spec\.com|[\w.-]+\.(?:mi|mi-img|xiaomi)\.com)\//i.test(url)) return;
+      const response = await request.request(url, {
+        expectDataType: http.HttpDataType.ARRAY_BUFFER, maxLimit: 1048576, connectTimeout: 5000, readTimeout: 5000
+      });
+      const bytes = response.result;
+      if (response.responseCode !== 200 || !(bytes instanceof ArrayBuffer) || !bytes.byteLength) return;
+      const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      try {
+        if (fs.writeSync(file.fd, bytes) !== bytes.byteLength) throw new Error('卡片图片写入不完整');
+      } catch (_err) {
+        fs.unlinkSync(path);
+        Logger.warn('widget photo write failed');
+        return;
+      } finally {
+        fs.closeSync(file);
+      }
+      // 下载期间可能换了固定设备，按最新配置重建卡片。
+      WidgetSyncService.refreshAllWidgets(context);
+    } catch (_err) {
+      Logger.warn('widget photo unavailable');
+    } finally {
+      request.destroy();
+    }
+  }
+
+  private static pendingSwitches: Map<string, boolean | undefined> = new Map();
   private static switchErrors: Map<string, string> = new Map();
   private static powerReads: Set<string> = new Set();
   private static refreshingForms: Set<string> = new Set();
@@ -240,9 +304,11 @@ export class WidgetSyncService {
     WidgetSyncService.refreshingForms.add(formId);
     let online = false;
     try {
+      const client = await XiaomiDataService.forWidget();
+      if (!client) return;
       WidgetSyncService.updateSingleForm(context, formId, '刷新中…');
       try {
-        const snapshot = await xiaomiDataService.getHomeSnapshot(context, true);
+        const snapshot = await client.getHomeSnapshot(context, true);
         online = snapshot.state === DataSourceState.ONLINE;
       } catch {
         // 家庭列表失败时，仍尝试按缓存的设备标识读取状态。
@@ -299,7 +365,9 @@ export class WidgetSyncService {
       const powers = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
       const targetDids = Array.from(targetDidSet);
       const propsPatch: Record<string, StoredSensorProp> = {};
-      const controller = await xiaomiDataService.getDeviceController();
+      const client = await XiaomiDataService.forWidget();
+      if (!client) return;
+      const controller = await client.getDeviceController();
       const readingsPatch: Record<string, StoredSensorReading> = {};
       let updated = false;
 
@@ -313,7 +381,8 @@ export class WidgetSyncService {
           propsPatch[did] = { tempSiid: water.siid, tempPiid: water.piid, tempUnit: water.unit };
         } else if (!sensorProps[did] && !power?.used) {
           try {
-            const spec = await xiaomiDataService.getDeviceSpecForDeviceCached(device, context);
+            const spec = await client.getDeviceSpecForDeviceCached(device, context);
+            if (!await client.widgetSessionCurrent()) return;
             const primary = findPrimaryPower(spec);
             if (!power && primary?.readable && primary.writable) {
               const current = WidgetSyncService.parseQuickPowerProps(settingsPrefs.getSync(QUICK_POWER_PROPS_KEY, ''));
@@ -337,12 +406,19 @@ export class WidgetSyncService {
           WidgetSyncService.powerReads.add(did);
           let actual: boolean | undefined = undefined;
           try {
-            actual = switchState(await controller.getProperty(did, power.siid, power.piid));
+            const local = await WidgetSyncService.openWidgetLan(client, settingsPrefs, device, power);
+            if (local) {
+              actual = local.current;
+              await local.transport.close().catch(() => {});
+            } else if (await client.widgetSessionCurrent()) {
+              actual = switchState(await controller.getProperty(did, power.siid, power.piid));
+            }
           } catch {
             actual = undefined;
           }
           // 点击开关会取消旧读数，避免慢响应覆盖操作结果。
-          if (WidgetSyncService.powerReads.delete(did)) {
+          const current = await client.widgetSessionCurrent();
+          if (WidgetSyncService.powerReads.delete(did) && current) {
             WidgetSyncService.saveSwitchResult(settingsPrefs, did, actual, actual === undefined ? '读取失败，请重试' : '');
             WidgetSyncService.refreshAllWidgets(context);
           }
@@ -362,6 +438,7 @@ export class WidgetSyncService {
           continue;
         }
         try {
+          if (!await client.widgetSessionCurrent()) return;
           const results = await controller.getProperties(did, params);
           let tempVal: number | undefined = undefined;
           let humVal: number | undefined = undefined;
@@ -390,7 +467,7 @@ export class WidgetSyncService {
         }
       }
 
-      if (updated || Object.keys(propsPatch).length > 0) {
+      if ((updated || Object.keys(propsPatch).length > 0) && await client.widgetSessionCurrent()) {
         WidgetSyncService.saveSensorSnapshot(context, propsPatch, readingsPatch);
       }
     } catch (err) {
@@ -579,10 +656,15 @@ export class WidgetSyncService {
       onlineCount: 0,
       totalCount: 0,
       isCompact: isCompact,
+      dev1Lit: false,
+      dev1Photo: '',
+      dev2Lit: false,
+      dev2Photo: '',
       dev1Did: '',
       dev1Name: '打开智居查看设备',
       dev1Sub: '点击进入应用',
       dev1CanToggle: false,
+      dev1Pending: false,
       dev1IsOn: false,
       dev1Known: false,
       dev1HasSensor: false,
@@ -593,6 +675,7 @@ export class WidgetSyncService {
       dev2Name: '',
       dev2Sub: '',
       dev2CanToggle: false,
+      dev2Pending: false,
       dev2IsOn: false,
       dev2Known: false,
       dev2HasSensor: false
@@ -675,11 +758,16 @@ export class WidgetSyncService {
         onlineCount: onlineCount,
         totalCount: totalCount,
         isCompact: isCompact,
+        dev1Lit: dev1State === true && dev1 !== undefined && isLightDevice(dev1),
+        dev1Photo: WidgetSyncService.photoKey(context, dev1),
+        dev2Lit: dev2State === true && dev2 !== undefined && isLightDevice(dev2),
+        dev2Photo: WidgetSyncService.photoKey(context, dev2),
         dev1Did: dev1Did,
         dev1Name: WidgetSyncService.resolveDeviceName(dev1, nameOverrides, '暂无在线设备'),
         dev1Sub: WidgetSyncService.resolveDeviceSub(dev1, dev1State, dev1SensorSummary),
         dev1CanToggle: dev1CanToggle,
-        dev1IsOn: dev1State === true,
+        dev1Pending: WidgetSyncService.pendingSwitches.has(dev1Did),
+        dev1IsOn: (WidgetSyncService.pendingSwitches.get(dev1Did) ?? dev1State) === true,
         dev1Known: dev1State !== undefined,
         dev1HasSensor: dev1SensorSummary.length > 0,
         sensorTemp: reading.temperature,
@@ -689,7 +777,8 @@ export class WidgetSyncService {
         dev2Name: dev2 !== undefined ? WidgetSyncService.resolveDeviceName(dev2, nameOverrides, '') : '',
         dev2Sub: dev2 !== undefined ? WidgetSyncService.resolveDeviceSub(dev2, dev2State, dev2SensorSummary) : '',
         dev2CanToggle: dev2CanToggle,
-        dev2IsOn: dev2State === true,
+        dev2Pending: WidgetSyncService.pendingSwitches.has(dev2Did),
+        dev2IsOn: (WidgetSyncService.pendingSwitches.get(dev2Did) ?? dev2State) === true,
         dev2Known: dev2State !== undefined,
         dev2HasSensor: dev2SensorSummary.length > 0
       };
@@ -710,12 +799,15 @@ export class WidgetSyncService {
       return;
     }
     const entry = WidgetSyncService.getFormEntry(context, formId);
+    const client = await XiaomiDataService.forWidget();
+    if (!client) return;
     const label = sceneName.length > 0 ? sceneName : '场景';
     const runningPayload = WidgetSyncService.buildScenePayload(context, entry.dimension, `正在执行「${label}」…`);
     formProvider.updateForm(formId, formBindingData.createFormBindingData(runningPayload)).catch((): void => {
     });
     try {
-      await xiaomiDataService.runScene(sceneId, homeId);
+      if (!await client.widgetSessionCurrent()) return;
+      await client.runScene(sceneId, homeId);
       const okPayload = WidgetSyncService.buildScenePayload(context, entry.dimension, `已执行「${label}」`);
       formProvider.updateForm(formId, formBindingData.createFormBindingData(okPayload)).catch((): void => {
       });
@@ -726,6 +818,34 @@ export class WidgetSyncService {
       formProvider.updateForm(formId, formBindingData.createFormBindingData(failPayload)).catch((): void => {
       });
     }
+  }
+
+  private static async openWidgetLan(client: XiaomiDataService, prefs: preferences.Preferences,
+    device: XiaomiDevice | undefined, power: StoredQuickPowerProp): Promise<WidgetLanConnection | undefined> {
+    if (!device?.online || isRouterDevice(device) || prefs.getSync('preferLanControl', false) !== true) return undefined;
+    const did = device.did;
+    const transport = new LanDeviceTransport();
+    try {
+      const auth = await client.getMijiaAuth();
+      if (!auth?.userId) return undefined;
+      const saved = await WidgetLanStorage.load(did, auth.userId);
+      let live = client.recentDevice(did);
+      if (!live && !saved) live = (await client.getDevices())[did];
+      const info = live ? widgetLanInfo(live, auth.userId) : saved;
+      if (!info) return undefined;
+      if (live && (saved?.token !== info.token || saved.address !== info.address)) {
+        await WidgetLanStorage.save(live, auth.userId, () => client.widgetSessionCurrent());
+      }
+      if (!await client.widgetSessionCurrent()) return undefined;
+      transport.connect({ did, address: info.address, port: 54321, tokenHex: info.token, keyHex: '', ivHex: '' });
+      await transport.prepareWidgetPower(device.model, { did, siid: power.siid, piid: power.piid });
+      const current = switchState(await transport.getProperty(did, power.siid, power.piid));
+      if (current !== undefined) return { transport, current };
+    } catch {
+      // 直连未确认前才允许选择云端。
+    }
+    await transport.close().catch(() => {});
+    return undefined;
   }
 
   private static canToggle(context: common.Context, formId: string, did: string): boolean {
@@ -744,11 +864,14 @@ export class WidgetSyncService {
     WidgetSyncService.savePowerStates(prefs, states);
   }
 
-  static async toggleDeviceFromWidget(context: common.Context, did: string, formId: string): Promise<void> {
+  static async toggleDeviceFromWidget(context: common.Context, did: string, formId: string,
+    target: boolean | undefined): Promise<void> {
     if (!did || WidgetSyncService.pendingSwitches.has(did)) return;
-    WidgetSyncService.pendingSwitches.add(did);
+    WidgetSyncService.pendingSwitches.set(did, target);
     WidgetSyncService.powerReads.delete(did);
     try {
+      const client = await XiaomiDataService.forWidget();
+      if (!client) return;
       if (!WidgetSyncService.canToggle(context, formId, did)) {
         await WidgetSyncService.syncPublishedForms(context);
         if (!WidgetSyncService.canToggle(context, formId, did)) return;
@@ -756,24 +879,58 @@ export class WidgetSyncService {
       const prefs = preferences.getPreferencesSync(context, { name: SETTINGS_STORE_NAME });
       const prop = WidgetSyncService.parseQuickPowerProps(prefs.getSync(QUICK_POWER_PROPS_KEY, ''))[did];
       if (!prop?.used) return;
-      WidgetSyncService.refreshAllWidgets(context);
+      WidgetSyncService.updateSingleForm(context, formId);
       let actual: boolean | undefined = undefined;
       let error = '读取失败，未切换';
+      const local = await WidgetSyncService.openWidgetLan(client, prefs, WidgetSyncService.loadCachedDevices(context)[did], prop);
       try {
-        const controller = await xiaomiDataService.getDeviceController();
-        const current = switchState(await controller.getProperty(did, prop.siid, prop.piid));
-        if (current !== undefined && WidgetSyncService.canToggle(context, formId, did)) {
+        if (!await client.widgetSessionCurrent()) return;
+        // 每次操作只选一个发送通道，局域网回执丢失时不向云端重发。
+        const controller = local ? new DeviceController(local.transport) : await client.getDeviceController();
+        // 按用户看到的开关方向执行。旧卡片或未知状态才需要先读设备。
+        if (target === undefined) {
+          const current = local?.current ?? switchState(await controller.getProperty(did, prop.siid, prop.piid));
+          if (current !== undefined) target = !current;
+        }
+        if (target !== undefined && await client.widgetSessionCurrent() &&
+          WidgetSyncService.canToggle(context, formId, did)) {
           error = '未确认，请刷新';
-          actual = await controller.setReadableSwitch(did, prop.siid, prop.piid, !current);
-          if (actual !== undefined) error = actual === current ? '未切换，请刷新' : '';
+          actual = await setWidgetPower(controller, did, prop.siid, prop.piid, target);
+          if (actual !== undefined) error = actual === target ? '' : (actual ? '仍处于开启状态' : '仍处于关闭状态');
         }
       } catch {
-        // 回读失败不重复发送开关指令。
+        Logger.warn('桌面开关状态读取失败');
+      } finally {
+        if (local) await local.transport.close().catch(() => {});
       }
-      WidgetSyncService.saveSwitchResult(prefs, did, actual, error);
+      if (await client.widgetSessionCurrent()) WidgetSyncService.saveSwitchResult(prefs, did, actual, error);
     } finally {
       WidgetSyncService.pendingSwitches.delete(did);
       WidgetSyncService.refreshAllWidgets(context);
+    }
+  }
+
+  private static async updateDeviceForm(context: common.Context, formId: string, data: WidgetPayload): Promise<void> {
+    const files: fs.File[] = [];
+    const images: Record<string, number> = {};
+    try {
+      for (const key of [data.dev1Photo, data.dev2Photo]) {
+        if (!key || images[key] !== undefined) continue;
+        try {
+          const file = fs.openSync(context.cacheDir + '/' + key, fs.OpenMode.READ_ONLY);
+          files.push(file);
+          images[key] = file.fd;
+        } catch (_err) {
+          if (data.dev1Photo === key) data.dev1Photo = '';
+          if (data.dev2Photo === key) data.dev2Photo = '';
+        }
+      }
+      if (files.length) data.formImages = images;
+      await formProvider.updateForm(formId, formBindingData.createFormBindingData(data));
+    } catch (err) {
+      Logger.warn('widget update failed: %{public}s', (err as Error).message);
+    } finally {
+      for (const file of files) fs.closeSync(file);
     }
   }
 
@@ -787,8 +944,7 @@ export class WidgetSyncService {
     }
     const data = WidgetSyncService.buildPayload(context, entry.dimension, entry.formId);
     if (hint) data.homeName = hint;
-    formProvider.updateForm(formId, formBindingData.createFormBindingData(data)).catch((): void => {
-    });
+    WidgetSyncService.updateDeviceForm(context, formId, data);
   }
 
   static refreshAllWidgets(context: common.Context): void {
@@ -806,9 +962,7 @@ export class WidgetSyncService {
             });
         } else {
           const payload = WidgetSyncService.buildPayload(context, entry.dimension, entry.formId);
-          formProvider.updateForm(entry.formId, formBindingData.createFormBindingData(payload))
-            .catch((): void => {
-            });
+          WidgetSyncService.updateDeviceForm(context, entry.formId, payload);
         }
       }
     } catch (_err) {
@@ -828,7 +982,10 @@ export class WidgetSyncService {
     powerOn: boolean | undefined,
     sensorSummary: string
   ): string {
-    if (device && WidgetSyncService.pendingSwitches.has(device.did)) return '同步中…';
+    if (device && WidgetSyncService.pendingSwitches.has(device.did)) {
+      const target = WidgetSyncService.pendingSwitches.get(device.did);
+      return target === undefined ? '同步中…' : (target ? '正在开启…' : '正在关闭…');
+    }
     const error = device?.online ? WidgetSyncService.switchErrors.get(device.did) : undefined;
     if (error) return error;
     return device ? resolveWidgetDeviceSub(device.online, device.roomName || '', powerOn, sensorSummary) : '点击打开智居';

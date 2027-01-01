@@ -21,7 +21,9 @@
 
 import { describe, beforeAll, beforeEach, afterEach, afterAll, it, expect } from '@ohos/hypium';
 import { parseMIoTSpecInstance, parseMijiaSpecPageJson } from '../main/ets/models/MIotSpecModels';
-import { snapshotDevices } from '../main/ets/repositories/XiaomiHomeRepository';
+import { JsonCache } from '../main/ets/storage/JsonCache';
+import { cacheNotice, DataSourceState, XiaomiHomeSnapshot } from '../main/ets/models/CacheState';
+import { XiaomiHomeRepository, snapshotDevices } from '../main/ets/repositories/XiaomiHomeRepository';
 import { MijiaApiClient, MijiaAuthData } from '../main/ets/cloud/MijiaApiClient';
 import { pumpWarnings, TankPlanWarning, TankTimerKind, TankPlan, timerRequest, planTime, readTankPlans, tankPlanConflict, changeTankPlan } from '../main/ets/cloud/TankTimer';
 import { tankDays, tankRangeValid, tankColorChannel, tankFilterText, tankTempSaveOrder, tankWarningBits, tankReading, validTankPeriod } from '../main/ets/utils/TankDisplay';
@@ -29,9 +31,10 @@ import { routerAddress, isLightDevice, parseXiaomiDevice, parseXiaomiHome } from
 import { calcGroupId } from '../main/ets/utils/CryptoUtils';
 import {
   tankModes, actionInput, buildServiceActions, buildServiceControls, CapabilityControlType,
-  findPrimaryPower, numericInput, switchState, translateMiotText, translateMiotUnit
+  filterControls, findPrimaryPower, numericInput, switchState, translateMiotText, translateMiotUnit
 } from '../main/ets/components/CapabilityRenderer';
 import { DeviceEventBus, DeviceEvent } from '../main/ets/events/DeviceEventBus';
+import { setWidgetPower } from '../main/ets/utils/WidgetAction';
 import { DeviceController, checkDeviceReply } from '../main/ets/controllers/DeviceController';
 import {
   DevicePropertyParam,
@@ -39,9 +42,11 @@ import {
   SelectableDeviceTransport
 } from '../main/ets/controllers/DeviceTransport';
 import { XiaomiMqttClient, MqttConnectionState } from '../main/ets/mqtt/MqttClient';
-import { LanDeviceTransport } from '../main/ets/lan/LanDeviceTransport';
+import { lampPowerRequest, lanDeviceTime, LanDeviceTransport } from '../main/ets/lan/LanDeviceTransport';
+import { widgetLanInfo } from '../main/ets/storage/WidgetLanStorage';
+import { sameMijiaSession } from '../main/ets/storage/SecureMijiaAuthStorage';
 import { LanDeviceSession } from '../main/ets/models/LanDeviceSession';
-import { filterRooms, roomSummary, RoomDeviceEntry } from '../main/ets/utils/RoomSummary';
+import { deviceRoomName, resolvedRooms, sortDevicesByRoom, filterRooms, roomSummary, RoomDeviceEntry } from '../main/ets/utils/RoomSummary';
 import { UserRoom } from '../main/ets/storage/RoomStore';
 import { FeedbackLogService } from '../main/ets/services/FeedbackLogService';
 import { verifySessionExpired } from '../main/ets/services/XiaomiDataService';
@@ -120,6 +125,21 @@ class SessionFixture extends MijiaApiClient {
   }
 }
 
+class SnapshotFixture extends MijiaApiClient {
+  requests: number = 0;
+  async request(uri: string, data: Object): Promise<Record<string, Object>> {
+    this.requests++;
+    if (uri.includes('gethome_merged')) return JSON.parse('{"homelist":[{"id":"1","uid":"2"}]}');
+    return JSON.parse('{"device_info":[{"did":"lamp","isOnline":true,"token":"only-in-memory"},{"did":"offline"}]}');
+  }
+}
+
+class SnapshotCache {
+  value: string = '';
+  get(key: string): string { return this.value; }
+  set(key: string, value: string): void { this.value = value; }
+}
+
 class PanelFixture extends MijiaApiClient {
   async request(uri: string, data: Object): Promise<Record<string, Object>> {
     expect((data as Record<string, Object>)['get_split_device']).assertEqual(true);
@@ -194,11 +214,12 @@ class LocalTransport extends WorkingTransport {
 }
 
 class DelayedSwitchTransport extends WorkingTransport {
+  staleReads: number = 1;
   reads: number = 0;
   writes: number = 0;
   async getProperty(did: string, siid: number, piid: number): Promise<Object | undefined> {
     this.reads++;
-    return this.reads === 1 ? 0 : 1;
+    return this.reads <= this.staleReads ? 0 : 1;
   }
   async setProperty(did: string, siid: number, piid: number, value: Object): Promise<Object | undefined> {
     this.writes++;
@@ -542,6 +563,24 @@ export default function localUnitTest() {
       expect(spec.services[0].properties[0].writable).assertEqual(true);
     });
 
+    it('extendedSearchKeepsOriginalControlsAndServiceOrder', 0, () => {
+      const raw = JSON.parse('{"type":"air-monitor","services":[{"iid":7,"type":"environment","properties":[' +
+        '{"iid":3,"type":"temperature","format":"float","access":["read"]},' +
+        '{"iid":5,"type":"on","format":"bool","access":["read","write"]}]}]}') as Record<string, Object>;
+      const controls = buildServiceControls(parseMIoTSpecInstance(raw).services[0]);
+      controls[0].label = 'PM2.5';
+      controls[1].label = '显示开关';
+      expect(filterControls(controls, '  pm ')[0] === controls[0]).assertTrue();
+      expect(filterControls(controls, '显示').length).assertEqual(1);
+      const match = filterControls(controls, '开关')[0];
+      expect(match.siid).assertEqual(7);
+      expect(match.piid).assertEqual(5);
+      expect(match.writable).assertTrue();
+      expect(filterControls(controls, '室内', '室内空气') === controls).assertTrue();
+      expect(filterControls(controls, '不存在').length).assertEqual(0);
+      expect(filterControls(controls, ' ') === controls).assertTrue();
+    });
+
     it('localizedSpecSurvivesCacheAndKeepsActionInputs', 0, () => {
       const raw = JSON.parse('{"props":{"product":{"model":"demo.tank"},"tree":{"services":[' +
         '{"iid":2,"type":"fish-tank","properties":[' +
@@ -605,6 +644,35 @@ export default function localUnitTest() {
       expect(translateMiotUnit('kelvin')).assertEqual('K');
     });
 
+    it('roomMembershipUsesHomeAndLocalOverride', 0, () => {
+      const home = parseXiaomiHome(JSON.parse('{"id":"a","roomlist":[{"id":"1","name":"卧室","dids":["lamp"]}]}'), 'homelist', '');
+      const lamp = parseXiaomiDevice(JSON.parse('{"did":"lamp","home_id":"a"}'));
+      const fan = parseXiaomiDevice(JSON.parse('{"did":"fan","home_id":"a","room_id":"1"}'));
+      const other = parseXiaomiDevice(JSON.parse('{"did":"other","home_id":"b","room_id":"1"}'));
+      const devices = [lamp, fan, other];
+      const rooms = resolvedRooms([home], [], devices);
+      expect(deviceRoomName(lamp, rooms)).assertEqual('卧室');
+      expect(deviceRoomName(fan, rooms)).assertEqual('卧室');
+      expect(deviceRoomName(other, rooms)).assertEqual('');
+      const local: UserRoom = { id: '2', homeId: 'a', homeName: '', floor: '2', name: '书房', dids: ['lamp'] };
+      const moved = resolvedRooms([home], [local], devices);
+      expect(deviceRoomName(lamp, moved)).assertEqual('2楼 书房');
+      expect(moved[1].dids.join(',')).assertEqual('fan');
+      expect(home.roomList[0].dids.join(',')).assertEqual('lamp');
+    });
+
+    it('roomOrderRespectsHomeFirstMatchAndOnlinePriority', 0, () => {
+      const devices = ['a', 'b', 'c', 'd', 'e', 'f'].map(did => parseXiaomiDevice({
+        'did': did, 'home_id': did === 'b' ? 'other' : 'home', 'isOnline': 'bce'.includes(did)
+      }));
+      const rooms: UserRoom[] = [
+        { id: '1', name: '客厅', homeId: 'home', homeName: '', floor: '', dids: ['a', 'b', 'c', 'missing'] },
+        { id: '2', name: '书房', homeId: '', homeName: '', floor: '', dids: ['a', 'b'] }
+      ];
+      expect(sortDevicesByRoom(devices, rooms).map(device => device.did).join(',')).assertEqual('c,a,b,e,d,f');
+      expect(devices.map(device => device.did).join(',')).assertEqual('a,b,c,d,e,f');
+    });
+
     it('roomSearchAndUniqueCounts', 0, () => {
       const rooms: UserRoom[] = [
         { id: '1', name: '客厅', homeId: 'a', homeName: '新家', floor: '2', dids: ['a', 'hidden'] },
@@ -617,7 +685,7 @@ export default function localUnitTest() {
       expect(filterRooms(rooms, devices, ' m100 ')[0].id).assertEqual('2');
       expect(filterRooms(rooms, devices, '2楼')[0].id).assertEqual('1');
       expect(filterRooms(rooms, devices, '厨房').length).assertEqual(0);
-      expect(roomSummary(filterRooms(rooms, devices, '新家'), devices)).assertEqual('2 个房间 · 2 台设备 · 1 台在线');
+      expect(roomSummary(filterRooms(rooms, devices, '新家'), devices)).assertEqual('2 个房间 · 2 台已分配 · 1 台在线');
     });
 
     it('controlReplyUsesSuccessfulTransportOnly', 0, async () => {
@@ -632,6 +700,59 @@ export default function localUnitTest() {
       expect(bus.lastReply('b')).assertEqual('');
       await cloud.setProperty('b', 2, 1, false);
       expect(bus.lastReply('b').includes('云端')).assertTrue();
+    });
+
+    it('sessionSnapshotSharesReadsAndKeepsCredentialsOutOfStorage', 0, async () => {
+      const client = new SnapshotFixture({
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      });
+      const cache = new SnapshotCache();
+      const repository = new XiaomiHomeRepository(client, cache as Object as JsonCache);
+      await Promise.all([repository.loadSnapshot(true), repository.loadSnapshot(false)]);
+      const first = await repository.loadSnapshot();
+      expect(client.requests).assertEqual(2);
+      expect(first.devicesJson.includes('only-in-memory')).assertFalse();
+      expect(cache.value.includes('only-in-memory')).assertFalse();
+      expect(repository.recentDevice('lamp')?.token).assertEqual('only-in-memory');
+      expect(repository.recentDevice('offline') === undefined).assertTrue();
+      first.updatedAt -= 31000;
+      expect(repository.recentDevice('lamp') === undefined).assertTrue();
+      await repository.loadSnapshot();
+      await repository.loadSnapshot(true);
+      expect(client.requests).assertEqual(6);
+      repository.close();
+      expect(repository.recentDevice('lamp') === undefined).assertTrue();
+    });
+
+    it('snapshotFallbackDistinguishesStaleMissingAndExpiredSession', 0, async () => {
+      const client = new SessionFixture({
+        userId: '', cUserId: '', passToken: '', ssecurity: '', serviceToken: '',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      });
+      const cache = new SnapshotCache();
+      const repository = new XiaomiHomeRepository(client, cache as Object as JsonCache);
+      const snapshot: XiaomiHomeSnapshot = {
+        state: DataSourceState.ONLINE, uid: '', homesJson: '[]', devicesJson: '{}', updatedAt: Date.now()
+      };
+      expect(cacheNotice(snapshot.state)).assertEqual('');
+      client.failure = new XiaomiNetworkError('timeout');
+      cache.value = JSON.stringify(snapshot);
+      const recent = await repository.loadSnapshot(true);
+      expect(recent.state).assertEqual(DataSourceState.CACHED);
+      expect(cacheNotice(recent.state).includes('缓存')).assertTrue();
+      snapshot.updatedAt -= 3601000;
+      cache.value = JSON.stringify(snapshot);
+      const stale = await repository.loadSnapshot(true);
+      expect(stale.state).assertEqual(DataSourceState.STALE);
+      expect(cacheNotice(stale.state).includes('过期')).assertTrue();
+      client.failure = new XiaomiTokenExpiredError();
+      let expired = false;
+      try { await repository.loadSnapshot(true); } catch (err) { expired = err instanceof XiaomiTokenExpiredError; }
+      expect(expired).assertTrue();
+      snapshot.devicesJson = 'bad';
+      cache.value = JSON.stringify(snapshot);
+      expect(repository.readCachedSnapshot() === null).assertTrue();
     });
 
     it('loginRequiresConfirmedExpiry', 0, async () => {
@@ -679,6 +800,14 @@ export default function localUnitTest() {
       expect(reports[0].value).assertEqual(true);
       expect(await controller.setReadableSwitch('switch', 2, 1, false)).assertTrue();
       expect(reports[1].value).assertEqual(true);
+    });
+
+    it('widgetChecksLateStateWithoutSendingAgain', 0, async () => {
+      const transport = new DelayedSwitchTransport();
+      transport.staleReads = 2;
+      expect(await setWidgetPower(new DeviceController(transport), 'switch', 2, 1, true)).assertTrue();
+      expect(transport.writes).assertEqual(1);
+      expect(transport.reads).assertEqual(3);
     });
 
     it('commandRequiresConfirmation', 0, async () => {
@@ -791,6 +920,60 @@ export default function localUnitTest() {
       expect(client.getState()).assertEqual(MqttConnectionState.CONNECTED);
       client.deliverMockMessage('topic/1', new Uint8Array([1, 2, 3]));
       expect(delivered).assertEqual(1);
+    });
+
+    it('widgetSessionRejectsLogoutAccountChangeAndRelogin', 0, () => {
+      const first: MijiaAuthData = {
+        userId: 'a', cUserId: '', passToken: '', ssecurity: '', serviceToken: 'session-1',
+        deviceId: '', passO: '', userAgent: '', locale: 'zh_CN'
+      };
+      const next = JSON.parse(JSON.stringify(first)) as MijiaAuthData;
+      expect(sameMijiaSession(first, next)).assertTrue();
+      expect(sameMijiaSession(first, null)).assertFalse();
+      expect(sameMijiaSession(null, null)).assertFalse();
+      next.userId = 'b';
+      expect(sameMijiaSession(first, next)).assertFalse();
+      next.userId = 'a';
+      next.serviceToken = 'session-2';
+      expect(sameMijiaSession(first, next)).assertFalse();
+    });
+
+    it('widgetLanRecognizesHomeListAddressWithoutPersistingSecrets', 0, () => {
+      const device = parseXiaomiDevice({ 'did': '42', 'localip': '192.168.2.4', 'token': 'ab'.repeat(16) });
+      expect(widgetLanInfo(device, 'owner')?.address).assertEqual('192.168.2.4');
+      expect(widgetLanInfo(device, '') === undefined).assertTrue();
+      const snapshot = JSON.stringify(snapshotDevices({ '42': device }));
+      expect(snapshot.includes(device.token)).assertFalse();
+      expect(snapshot.includes('192.168.2.4')).assertFalse();
+      device.reportedLocalIp = '8.8.8.8';
+      expect(widgetLanInfo(device, 'owner') === undefined).assertTrue();
+      device.localIp = '10.0.0.3';
+      expect(widgetLanInfo(device, 'owner')?.address).assertEqual('10.0.0.3');
+      device.token = '00'.repeat(16);
+      expect(widgetLanInfo(device, 'owner') === undefined).assertTrue();
+    });
+
+    it('widgetLanChecksDeviceBeforeUsingItsClock', 0, () => {
+      const packet = new Uint8Array(32);
+      packet.set([0x21, 0x31, 0, 32]);
+      packet[11] = 42;
+      packet[15] = 17;
+      expect(lanDeviceTime(packet, '42')).assertEqual(17);
+      let rejected = false;
+      try {
+        lanDeviceTime(packet, '43');
+      } catch (err) {
+        rejected = err instanceof LanConnectionError;
+      }
+      expect(rejected).assertTrue();
+    });
+
+    it('ceilingLampUsesExplicitPowerCommands', 0, () => {
+      expect(lampPowerRequest(1).method).assertEqual('get_prop');
+      expect(lampPowerRequest(1).params[0]).assertEqual('power');
+      expect(lampPowerRequest(2, false).method).assertEqual('set_power');
+      expect(lampPowerRequest(2, false).params[0]).assertEqual('off');
+      expect(lampPowerRequest(3, true).params[0]).assertEqual('on');
     });
 
     it('lanTransportUnverified', 0, async () => {

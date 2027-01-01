@@ -65,7 +65,7 @@ struct SceneWidgetCard {
       Text(name)
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
-        .fontColor('#181C24')
+        .fontColor($r('app.color.zhiju_text_primary'))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -74,8 +74,8 @@ struct SceneWidgetCard {
     .height('100%')
     .padding({ left: 10, right: 10 })
     .borderRadius(14)
-    .backgroundColor('#F0FFFFFF')
-    .border({ width: 1, color: '#80FFFFFF' })
+    .backgroundColor($r('app.color.widget_tile'))
+    .border({ width: 1, color: $r('app.color.widget_border') })
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
       this.triggerScene(sceneId, homeId, name);
@@ -122,10 +122,10 @@ struct SceneWidgetCard {
             ? $r('app.media.ic_scene_night') : $r('app.media.ic_scene_bolt'))
             .width(26).height(26).objectFit(ImageFit.Contain)
           Text(this.s1Name).fontSize(15).fontWeight(FontWeight.Medium)
-            .fontColor('#181C24').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor($r('app.color.zhiju_text_primary')).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .justifyContent(FlexAlign.Center).width('100%').layoutWeight(1)
-        .backgroundColor('#F0FFFFFF').borderRadius(14).padding(8)
+        .backgroundColor($r('app.color.widget_tile')).borderRadius(14).padding(8)
         .onClick(() => { this.triggerScene(this.s1Id, this.s1HomeId, this.s1Name); })
       } else if (this.isCompact) {
         Column({ space: 8 }) {
@@ -194,7 +194,11 @@ struct SceneWidgetCard {
     .padding(this.isCompact ? 12 : 14)
     .linearGradient({
       angle: 145,
-      colors: [['#3B6FD4', 0.0], ['#5F95E6', 0.65], ['#7CB4F0', 1.0]]
+      colors: [
+        [$r('app.color.widget_scene_start'), 0.0],
+        [$r('app.color.widget_scene_mid'), 0.65],
+        [$r('app.color.widget_scene_end'), 1.0]
+      ]
     })
     .onClick(() => {
       this.openSmartTab();

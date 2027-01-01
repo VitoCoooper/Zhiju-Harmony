@@ -27,20 +27,17 @@ import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { common } from '@kit.AbilityKit';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import {
-  cardBlurStyle,
-  cardGlassBorderColor,
-  cardGlassBorderWidth,
-  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
-  surfaceCardBackground
+  SurfaceCardModifier
 } from '../utils/SystemMaterial';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
+import { cacheNotice } from '../models/CacheState';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
-import { XiaomiDevice, XiaomiHome, XiaomiRoom } from '../models/XiaomiHomeModels';
-import { filterRooms, roomSummary, RoomDeviceEntry } from '../utils/RoomSummary';
+import { XiaomiDevice, XiaomiHome } from '../models/XiaomiHomeModels';
+import { filterRooms, roomSummary, resolvedRooms, roomTitle, RoomDeviceEntry } from '../utils/RoomSummary';
 import { RoomStore, UserRoom } from '../storage/RoomStore';
 
 interface HomeOption {
@@ -90,6 +87,7 @@ struct RoomsPage {
   @State selectedHomeId: string = '';
   @State selectedHomeName: string = '';
   @State loading: boolean = true;
+  @State cacheMessage: string = '';
   @State errorMessage: string = '';
   @State selectedRoomId: string = '';
   @State showRoomSheet: boolean = false;
@@ -107,7 +105,6 @@ struct RoomsPage {
     FeedbackLogService.setCurrentPage('房间页');
     this.onBreakpointChange();
     this.loadDevices();
-    this.loadHomes();
   }
 
   onBreakpointChange(): void {
@@ -115,14 +112,13 @@ struct RoomsPage {
       this.widthBp === WidthBreakpoint.WIDTH_XL;
   }
 
-  async loadDevices(silent: boolean = false): Promise<void> {
-    if (!silent) {
-      this.loading = true;
-    }
+  async loadDevices(): Promise<void> {
+    this.loading = true;
     this.errorMessage = '';
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
+      this.cacheMessage = cacheNotice(snapshot.state);
       const deviceMap = JSON.parse(snapshot.devicesJson) as Record<string, XiaomiDevice>;
       const entries: RoomDeviceEntry[] = [];
       const hidden = new Set<string>(DeviceRemovalStore.load());
@@ -133,6 +129,8 @@ struct RoomsPage {
         if (hidden.has(device.did)) continue;
         entries.push({
           model: device.model,
+          roomName: device.roomName,
+          roomId: device.roomId,
           urn: device.urn,
           did: device.did,
           name: names[device.did] || device.name,
@@ -147,24 +145,6 @@ struct RoomsPage {
         return bOnline - aOnline;
       });
       this.devices = entries;
-    } catch (err) {
-      this.errorMessage = userMessage(err as Error, '设备加载失败');
-    } finally {
-      if (!silent) {
-        this.loading = false;
-      }
-    }
-  }
-
-  refreshPageSilently(): void {
-    this.loadDevices(true);
-    this.loadHomes();
-  }
-
-  async loadHomes(): Promise<void> {
-    try {
-      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
       const homes = JSON.parse(snapshot.homesJson) as XiaomiHome[];
       this.homes = homes;
       const options: HomeOption[] = [];
@@ -188,53 +168,18 @@ struct RoomsPage {
         this.selectedHomeId = options[currentIndex].id;
         this.selectedHomeName = options[currentIndex].name;
       }
-      this.rebuildRooms();
     } catch (err) {
-      // 家庭列表加载失败时保持空选项，房间仍可创建（家庭字段为空）
+      this.errorMessage = userMessage(err as Error, '设备加载失败');
+    } finally {
       this.rebuildRooms();
+      this.loading = false;
     }
   }
 
-  /**
-   * 合并米家云端已有房间（home.roomList）与本应用内自建的本地房间，
-   * 按房间 id 去重，保证「已有房间」也能在房间管理中显示出来。
-   */
   private rebuildRooms(): void {
-    const merged: UserRoom[] = [];
-    const seen = new Set<string>();
-    for (let i = 0; i < this.homes.length; i++) {
-      const home = this.homes[i];
-      const roomList = home.roomList;
-      for (let j = 0; j < roomList.length; j++) {
-        const room = roomList[j] as XiaomiRoom;
-        if (seen.has(room.roomId)) {
-          continue;
-        }
-        seen.add(room.roomId);
-        merged.push({
-          id: room.roomId,
-          floor: '',
-          name: room.name,
-          homeId: home.homeId,
-          homeName: home.name,
-          dids: room.dids
-        });
-      }
-    }
-    const localRooms = RoomStore.loadRooms();
-    for (let i = 0; i < localRooms.length; i++) {
-      const room = localRooms[i];
-      if (seen.has(room.id)) {
-        continue;
-      }
-      seen.add(room.id);
-      merged.push(room);
-    }
-    merged.sort((a: UserRoom, b: UserRoom) => {
-      return a.homeName.localeCompare(b.homeName) ||
-        a.name.localeCompare(b.name);
-    });
-    this.rooms = merged;
+    const merged = resolvedRooms(this.homes, RoomStore.loadRooms(), this.devices);
+    this.rooms = merged.sort((a: UserRoom, b: UserRoom) =>
+      a.homeName.localeCompare(b.homeName) || a.name.localeCompare(b.name));
   }
 
   deviceLocation(device: XiaomiDevice): string {
@@ -242,10 +187,6 @@ struct RoomsPage {
       return `${device.homeName} · ${device.roomName}`;
     }
     return device.homeName.length > 0 ? device.homeName : device.roomName;
-  }
-
-  roomTitle(room: UserRoom): string {
-    return room.floor.length > 0 ? `${room.floor}楼 ${room.name}` : room.name;
   }
 
   roomDeviceCountText(room: UserRoom): string {
@@ -271,7 +212,7 @@ struct RoomsPage {
     const result: RoomDeviceEntry[] = [];
     for (let i = 0; i < room.dids.length; i++) {
       const entry = this.findDevice(room.dids[i]);
-      if (entry !== null) {
+      if (entry !== null && (!room.homeId || room.homeId === entry.homeId)) {
         result.push(entry);
       }
     }
@@ -319,7 +260,7 @@ struct RoomsPage {
 
   private latestRoomTitle(roomId: string): string {
     const room = this.findRoomById(roomId);
-    return room !== null ? this.roomTitle(room) : '';
+    return room !== null ? roomTitle(room) : '';
   }
 
   private latestRoomCountText(roomId: string): string {
@@ -342,7 +283,7 @@ struct RoomsPage {
     }
     this.getUIContext().showAlertDialog({
       title: '移出房间',
-      message: `确定将「${device.name}」移出「${this.roomTitle(room)}」吗？`,
+      message: `确定将「${device.name}」移出「${roomTitle(room)}」吗？`,
       primaryButton: {
         value: '取消',
         action: (): void => {
@@ -378,7 +319,7 @@ struct RoomsPage {
       dids: nextDids
     };
     RoomStore.upsertRoom(nextRoom);
-    this.rooms = RoomStore.loadRooms();
+    this.rebuildRooms();
     this.getUIContext().getPromptAction().showToast({ message: `已将「${device.name}」移出房间` });
   }
 
@@ -421,7 +362,7 @@ struct RoomsPage {
         dids: room.dids.concat(added)
       };
       RoomStore.upsertRoom(nextRoom);
-      this.rooms = RoomStore.loadRooms();
+      this.rebuildRooms();
     }
     this.showAddDevicesSheet = false;
     if (added.length > 0) {
@@ -450,7 +391,7 @@ struct RoomsPage {
       dids: []
     };
     RoomStore.upsertRoom(room);
-    this.rooms = RoomStore.loadRooms();
+    this.rebuildRooms();
     this.floorDraft = '';
     this.roomNameDraft = '';
     this.showAddRoomSheet = false;
@@ -467,7 +408,7 @@ struct RoomsPage {
     }
     this.getUIContext().showAlertDialog({
       title: '删除房间',
-      message: `确定删除「${this.roomTitle(room)}」吗？房间内的设备不会被删除，只会移出该房间。`,
+      message: `确定删除「${roomTitle(room)}」吗？房间内的设备不会被删除，只会移出该房间。`,
       primaryButton: {
         value: '取消',
         action: (): void => {
@@ -528,13 +469,7 @@ struct RoomsPage {
     .width('100%')
     .padding(HwSpace.lg)
     .borderRadius(HwRadius.card)
-    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
     .clip(true)
     .hoverEffect(HoverEffect.Highlight)
     .onClick(() => {
@@ -571,27 +506,30 @@ struct RoomsPage {
         .fontFamily(this.appFontFamily(device.online ? '在线' : '离线'))
         .fontWeight(this.appFontWeight())
         .fontSize(12)
-        .fontColor(device.online ? HwColor.online : MijiaOverviewCardText)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(16)
-        .fontColor([MijiaOverviewCardText])
+        .fontColor(device.online ? HwColor.accentText : MijiaOverviewCardText)
+      Button('移出')
+        .fontSize(14)
+        .fontColor(HwColor.accentText)
+        .backgroundColor(Color.Transparent)
+        .padding(0)
+        .width(44)
+        .height(44)
+        .accessibilityText('将' + device.name + '移出房间')
+        .onClick(() => this.confirmRemoveDevice(device))
     }
     .width('100%')
     .padding(HwSpace.md)
     .borderRadius(HwRadius.control)
     .backgroundColor(MijiaOverviewCard)
     .clip(true)
-    .onClick(() => {
-      this.confirmRemoveDevice(device);
-    })
   }
 
   @Builder
   roomDeviceSheet() {
     Column({ space: 0 }) {
       Row({ space: 12 }) {
-        Text(this.roomTitle(this.selectedRoomData()))
-          .fontFamily(this.appFontFamily(this.roomTitle(this.selectedRoomData())))
+        Text(roomTitle(this.selectedRoomData()))
+          .fontFamily(this.appFontFamily(roomTitle(this.selectedRoomData())))
           .fontWeight(this.appFontWeight())
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
@@ -956,6 +894,9 @@ struct RoomsPage {
                   .fontSize(14)
                   .fontColor(HwColor.danger)
               }
+              if (!this.errorMessage && this.cacheMessage) {
+                Text(this.cacheMessage).fontSize(14).fontColor(HwColor.accentText)
+              }
               if (this.loading && this.devices.length === 0) {
                 Text('加载中…')
                   .fontFamily(this.appFontFamily('加载中…'))
@@ -963,7 +904,7 @@ struct RoomsPage {
                   .fontSize(14)
                   .fontColor(HwColor.textSecondary)
               }
-              if (this.rooms.length === 0 && !this.loading) {
+              if (this.rooms.length === 0 && !this.loading && !this.errorMessage) {
                 Text('暂无房间，请点击下方添加')
                   .fontFamily(this.appFontFamily('暂无房间，请点击下方添加'))
                   .fontWeight(this.appFontWeight())
@@ -1085,10 +1026,7 @@ struct RoomsPage {
       height: SheetSize.MEDIUM,
       dragBar: true,
             backgroundColor: MijiaSheetBackground,
-      showClose: false,
-      onDisappear: () => {
-        this.refreshPageSilently();
-      }
+      showClose: false
     })
     .keyboardShortcut(FunctionKey.ESC, [], () => {
       this.getUIContext().getRouter().back();

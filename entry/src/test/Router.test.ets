@@ -6,6 +6,7 @@ import { DevicePropertyResult } from '../main/ets/controllers/DeviceTransport';
 import { routerMetrics, routerStatus } from '../main/ets/utils/RouterStatus';
 import { miWifiData, MiWifiReply } from '../main/ets/lan/MiWifiData';
 import { widgetParams, widgetTab } from '../main/ets/utils/WidgetAction';
+import { switchState } from '../main/ets/components/CapabilityRenderer';
 import { specs } from './compat/Specs';
 
 function reply(json: string): MiWifiReply {
@@ -78,6 +79,21 @@ export default function routerTest() {
       const nested: Record<string, Object> = { 'params': '{"deviceDid":"r","message":"open_device"}' };
       expect(widgetParams(nested)['deviceDid']).assertEqual('r');
       expect(widgetParams(reply('{"params":{"action":"toggle","deviceDid":"lamp"}}'))['action']).assertEqual('toggle');
+    });
+    it('widgetToggleWithDuplicatedDeviceId', 0, () => {
+      const event = reply('{"action":"message","deviceDid":"lamp","params":{"action":"toggle","deviceDid":"lamp"}}');
+      const command = widgetParams(event);
+      expect(command['action']).assertEqual('toggle');
+      expect(command['deviceDid']).assertEqual('lamp');
+      expect(switchState(command['target']) === undefined).assertTrue();
+    });
+    it('widgetTogglePreservesRequestedDirection', 0, () => {
+      for (const target of ['0', '1', '']) {
+        const event = reply('{"action":"message","deviceDid":"lamp","params":' +
+          '{"action":"toggle","deviceDid":"lamp","target":"' + target + '"}}');
+        const requested = switchState(widgetParams(event)['target']);
+        expect(requested === (target === '' ? undefined : target === '1')).assertTrue();
+      }
     });
   });
 }

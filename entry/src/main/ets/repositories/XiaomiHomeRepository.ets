@@ -27,22 +27,58 @@ import { Logger } from '../utils/Logger';
 import { cloneXiaomiDevice, XiaomiDevice } from '../models/XiaomiHomeModels';
 
 const CACHE_KEY = 'home_snapshot_v1';
-const CACHED_MAX_AGE_MS = 10 * 60 * 1000;
+const REUSE_MS = 30 * 1000;
 const STALE_MAX_AGE_MS = 60 * 60 * 1000;
 
 export class XiaomiHomeRepository {
   private readonly dataSource: MijiaApiClient;
   private readonly cache: JsonCache;
+  private recent?: XiaomiHomeSnapshot;
+  private devices?: Record<string, XiaomiDevice>;
+  private pending?: Promise<XiaomiHomeSnapshot>;
+  private closed: boolean = false;
 
   constructor(dataSource: MijiaApiClient, cache: JsonCache) {
     this.dataSource = dataSource;
     this.cache = cache;
   }
 
+  close(): void {
+    this.closed = true;
+    this.recent = undefined;
+    this.devices = undefined;
+  }
+
+  private fresh(): boolean {
+    if (!this.recent || this.closed || this.pending) return false;
+    const age = Date.now() - this.recent.updatedAt;
+    return age >= 0 && age < REUSE_MS;
+  }
+
+  recentDevice(did: string): XiaomiDevice | undefined {
+    const device = this.fresh() ? this.devices?.[did] : undefined;
+    return device?.online ? device : undefined;
+  }
+
   async loadSnapshot(forceRefresh: boolean = false): Promise<XiaomiHomeSnapshot> {
+    if (this.closed) throw new Error('登录状态已变化');
+    if (this.pending) return this.pending;
+    if (!forceRefresh && this.fresh()) return this.recent!;
+    this.recent = undefined;
+    this.devices = undefined;
+    this.pending = this.refresh();
+    try {
+      return await this.pending;
+    } finally {
+      this.pending = undefined;
+    }
+  }
+
+  private async refresh(): Promise<XiaomiHomeSnapshot> {
     try {
       const homes = await this.dataSource.getHomes();
       const devices = await this.dataSource.getDevicesForHomes(homes);
+      if (this.closed) throw new Error('登录状态已变化');
       const snapshot: XiaomiHomeSnapshot = {
         state: DataSourceState.ONLINE,
         uid: '',
@@ -55,9 +91,13 @@ export class XiaomiHomeRepository {
       } catch (err) {
         Logger.warn('家庭缓存写入失败，继续显示在线数据');
       }
+      // 只在当前登录会话复用完整设备，磁盘与卡片仍只接收脱敏快照。
+      this.devices = devices;
+      this.recent = snapshot;
       return snapshot;
     } catch (err) {
       if (err instanceof XiaomiAuthError) throw err;
+      if (this.closed) throw new Error('登录状态已变化');
       const message = err instanceof Error ? err.message : String(err);
       Logger.warn('cloud snapshot failed, use cache, %{public}s', message);
       const cached = this.readCachedSnapshot();
@@ -75,22 +115,13 @@ export class XiaomiHomeRepository {
     }
     try {
       const parsed = JSON.parse(raw) as XiaomiHomeSnapshot;
-      if (parsed.devicesJson.length > 0) {
-        try {
-          const cachedDevices = JSON.parse(parsed.devicesJson) as Record<string, XiaomiDevice>;
-          parsed.devicesJson = JSON.stringify(snapshotDevices(cachedDevices));
-        } catch (err) {
-          parsed.devicesJson = '{}';
-        }
-      }
+      if (!parsed.devicesJson || !parsed.homesJson || !Number.isFinite(parsed.updatedAt)) return null;
+      const cachedDevices = JSON.parse(parsed.devicesJson) as Record<string, XiaomiDevice>;
+      if (!cachedDevices || Array.isArray(cachedDevices) || typeof cachedDevices !== 'object' ||
+        !Array.isArray(JSON.parse(parsed.homesJson))) return null;
+      parsed.devicesJson = JSON.stringify(snapshotDevices(cachedDevices));
       const age = Date.now() - parsed.updatedAt;
-      if (age > STALE_MAX_AGE_MS) {
-        parsed.state = DataSourceState.STALE;
-      } else if (age > CACHED_MAX_AGE_MS) {
-        parsed.state = DataSourceState.CACHED;
-      } else {
-        parsed.state = DataSourceState.CACHED;
-      }
+      parsed.state = age < 0 || age > STALE_MAX_AGE_MS ? DataSourceState.STALE : DataSourceState.CACHED;
       return parsed;
     } catch (err) {
       Logger.warn('invalid cached snapshot');

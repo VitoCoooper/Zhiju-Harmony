@@ -135,6 +135,7 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('holdingHandStatusText', smartHoldingEnabled ? '自动识别中' : '已关闭');
     loadHomeWallpapers(this.context.filesDir);
     AppStorage.setOrCreate('homeLayout', validLayout(AppSettingsStore.getString('homeLayout', 'classic')));
+    AppStorage.setOrCreate('bottomBarStyle', AppSettingsStore.getString('bottomBarStyle', 'auto'));
     AppStorage.setOrCreate('tankLargeCard', AppSettingsStore.getBoolean('tankLargeCard', false));
     AppStorage.setOrCreate('cardsFromTop', cardsFromTop);
     AppStorage.setOrCreate('homeSmoothSwitch', homeSmoothSwitch);

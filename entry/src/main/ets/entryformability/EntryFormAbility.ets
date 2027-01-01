@@ -8,6 +8,7 @@
 
 import { formBindingData, FormExtensionAbility, formInfo } from '@kit.FormKit';
 import { widgetParams } from '../utils/WidgetAction';
+import { switchState } from '../components/CapabilityRenderer';
 import { Want } from '@kit.AbilityKit';
 import {
   FORM_DIMENSION_2X4,
@@ -41,7 +42,12 @@ export default class EntryFormAbility extends FormExtensionAbility {
       return formBindingData.createFormBindingData(WidgetSyncService.buildScenePayload(this.context, dimension));
     }
     const data = WidgetSyncService.buildPayload(this.context, dimension, formId);
-    WidgetSyncService.refreshWidgetSensors(this.context, formId);
+    // 首帧先交付文字，图片通过 updateForm 传递，待接收完成再关闭文件。
+    data.dev1Photo = '';
+    data.dev2Photo = '';
+    WidgetSyncService.refreshWidgetSensors(this.context, formId).finally(() => {
+      WidgetSyncService.updateSingleForm(this.context, formId);
+    });
     return formBindingData.createFormBindingData(data);
   }
 
@@ -59,7 +65,8 @@ export default class EntryFormAbility extends FormExtensionAbility {
         return;
       }
       if (parsed['action'] === 'toggle' && typeof parsed['deviceDid'] === 'string') {
-        WidgetSyncService.toggleDeviceFromWidget(this.context, parsed['deviceDid'] as string, formId)
+        WidgetSyncService.toggleDeviceFromWidget(this.context, parsed['deviceDid'] as string, formId,
+          switchState(parsed['target']))
           .catch((): void => {
           });
         return;

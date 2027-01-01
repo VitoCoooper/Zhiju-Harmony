@@ -121,7 +121,8 @@ export struct LuminousParticleSlider {
       })
       .blockBorderColor(this.kind === 'brightness' ? '#26FF9E22' : '#1F0A59F7')
       .blockBorderWidth(1)
-      .sliderInteractionMode(SliderInteraction.SLIDE_AND_CLICK)
+      // 按下就跳值会把起点在滑轨上的纵向滚动当成一次设备控制。
+      .sliderInteractionMode(SliderInteraction.SLIDE_AND_CLICK_UP)
       .enabled(this.sliderEnabled)
       .opacity(this.sliderEnabled ? 1 : 0.45)
       .onChange((val: number, mode: SliderChangeMode) => {

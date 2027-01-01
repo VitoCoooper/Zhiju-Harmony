@@ -24,10 +24,21 @@ import { util } from '@kit.ArkTS';
 import { MijiaAuthData } from '../cloud/MijiaApiClient';
 import { XiaomiStorageError } from '../models/XiaomiErrors';
 import { Logger } from '../utils/Logger';
+import { clearWidgetLan } from './WidgetLanStorage';
+import { BusinessError } from '@kit.BasicServicesKit';
 
 const ASSET_ALIAS = 'mijia_auth_v1';
 
+export function sameMijiaSession(a: MijiaAuthData | null, b: MijiaAuthData | null): boolean {
+  if (!a || !b) return false;
+  return !!a.userId && !!a.serviceToken && a.userId === b.userId && a.serviceToken === b.serviceToken;
+}
+
 export class SecureMijiaAuthStorage {
+  static async isCurrent(auth: MijiaAuthData): Promise<boolean> {
+    return sameMijiaSession(auth, await SecureMijiaAuthStorage.load());
+  }
+
   static async save(auth: MijiaAuthData): Promise<void> {
     try {
       await SecureMijiaAuthStorage.clear();
@@ -74,6 +85,7 @@ export class SecureMijiaAuthStorage {
         : first;
       return JSON.parse(new util.TextDecoder('utf-8').decode(bytes)) as MijiaAuthData;
     } catch (err) {
+      if ((err as BusinessError).code === asset.ErrorCode.NOT_FOUND) return null;
       const message = err instanceof Error ? err.message : String(err);
       Logger.error('mijia auth load failed, %{public}s', message);
       throw new XiaomiStorageError(message);
@@ -86,11 +98,9 @@ export class SecureMijiaAuthStorage {
       query.set(asset.Tag.ALIAS, new util.TextEncoder().encode(ASSET_ALIAS));
       await asset.remove(query);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (!message.includes('24000002')) {
-        Logger.warn('mijia auth clear warning, %{public}s', message);
-      }
+      if ((err as BusinessError).code !== asset.ErrorCode.NOT_FOUND) throw err as Error;
     }
+    await clearWidgetLan();
   }
 }
 

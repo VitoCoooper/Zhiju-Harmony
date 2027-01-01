@@ -68,6 +68,8 @@ export interface XiaomiDevice {
   icon: string;
   parentId: string;
   localIp: string;
+  // 家庭列表的原始地址仅用于卡片直连，不复制到持久化快照。
+  reportedLocalIp?: string;
   ssid: string;
   bssid: string;
   pid: string;
@@ -226,6 +228,7 @@ export function parseXiaomiDevice(raw: Record<string, Object>): XiaomiDevice {
     icon: asString(raw['icon']),
     parentId: asString(raw['parent_id']),
     localIp: asString(raw['local_ip']),
+    reportedLocalIp: asString(raw['localip']),
     ssid: asString(raw['ssid']),
     bssid: asString(raw['bssid']),
     pid: asString(raw['pid']),

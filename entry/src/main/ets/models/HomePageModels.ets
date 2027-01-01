@@ -6,19 +6,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-export interface RoomCandidate {
-  key: string;
-  name: string;
-  roomId: string;
-  dids: string[];
-}
-
 export interface RoomChip {
   key: string;
   name: string;
-  roomId: string;
-  dids: string[];
-  count: number;
+  dids: Set<string>;
 }
 
 export interface InfoSpecProperty {
@@ -53,12 +44,6 @@ export interface InfoDeviceEntry {
 export interface InfoMetricResult {
   range: InfoMetricRange;
   entries: InfoDeviceEntry[];
-}
-
-export interface InfoMetricCardConfig {
-  title: string;
-  rangeText: string;
-  moreText: string;
 }
 
 export interface OverviewCardConfig {

@@ -29,14 +29,48 @@ import { LanConnectionError } from '../models/XiaomiErrors';
 import { LanUdpSocket } from './LanUdpSocket';
 import { buildLanPacket, decryptLanPacket } from './LanCrypto';
 
+export function lanDeviceTime(reply: Uint8Array, did: string): number {
+  if (reply.length !== 32) throw new LanConnectionError('invalid LAN handshake');
+  const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+  const id = view.getUint32(4, false) * 0x100000000 + view.getUint32(8, false);
+  if (view.getUint32(0, false) !== 0x21310020 || String(id) !== did) {
+    throw new LanConnectionError('unexpected LAN device');
+  }
+  return view.getUint32(12, false);
+}
+
+interface LampRequest {
+  id: number;
+  method: string;
+  params: (string | number)[];
+}
+
+export function lampPowerRequest(id: number, on?: boolean): LampRequest {
+  return on === undefined ? { id, method: 'get_prop', params: ['power'] } :
+    { id, method: 'set_power', params: [on ? 'on' : 'off', 'sudden', 100] };
+}
+
 export class LanDeviceTransport implements SelectableDeviceTransport {
   readonly kind: string = 'lan';
   private session: LanDeviceSession | null = null;
   private readonly udp: LanUdpSocket = new LanUdpSocket();
+  private clockOffset?: number;
+  private lampPower?: DevicePropertyParam;
   private msgId: number = Math.floor(Math.random() * 0x7FFFFFFF);
 
   connect(session: LanDeviceSession): void {
     this.session = session;
+  }
+
+  async prepareWidgetPower(model: string, power: DevicePropertyParam): Promise<void> {
+    const session = this.session;
+    if (!session || session.did !== power.did) throw new LanConnectionError('lan session unavailable');
+    // 仅向当前设备单播，确认设备编号并按设备时钟发送请求。
+    const hello = new Uint8Array(32).fill(255);
+    hello.set([0x21, 0x31, 0, 32]);
+    const reply = await this.udp.request(session.address, session.port, hello, 450);
+    this.clockOffset = lanDeviceTime(reply, power.did) - Math.floor(Date.now() / 1000);
+    if (model === 'yeelink.light.ceiling3') this.lampPower = power;
   }
 
   disconnect(): void {
@@ -49,6 +83,12 @@ export class LanDeviceTransport implements SelectableDeviceTransport {
 
   async getProperty(did: string, siid: number, piid: number): Promise<Object | undefined> {
     this.ensureSession(did);
+    if (this.lampPower?.siid === siid && this.lampPower.piid === piid) {
+      const reply = await this.request(did, lampPowerRequest(this.nextMsgId()));
+      const values = reply['result'];
+      if (!(values instanceof Array)) return undefined;
+      return values[0] === 'on' ? true : (values[0] === 'off' ? false : undefined);
+    }
     const fullMsg: LanGetMessage = {
       id: this.nextMsgId(),
       from: 'xiaomi_home_harmony',
@@ -103,6 +143,13 @@ export class LanDeviceTransport implements SelectableDeviceTransport {
 
   async setProperty(did: string, siid: number, piid: number, value: Object): Promise<Object | undefined> {
     this.ensureSession(did);
+    if (this.lampPower?.siid === siid && this.lampPower.piid === piid && typeof value === 'boolean') {
+      const reply = await this.request(did, lampPowerRequest(this.nextMsgId(), value));
+      const values = reply['result'];
+      if (!(values instanceof Array) || values[0] !== 'ok') throw new LanConnectionError('lamp did not confirm');
+      const ok: Record<string, Object> = { 'code': 0 };
+      return ok;
+    }
     const fullMsg: LanSetMessage = {
       id: this.nextMsgId(),
       from: 'xiaomi_home_harmony',
@@ -166,12 +213,13 @@ export class LanDeviceTransport implements SelectableDeviceTransport {
       throw new LanConnectionError('lan session not configured');
     }
     const token = hexToBytes(this.session.tokenHex);
-    const packet = await buildLanPacket(token, did, msg, 0);
+    const stamp = this.clockOffset === undefined ? 0 : Math.floor(Date.now() / 1000) + this.clockOffset;
+    const packet = await buildLanPacket(token, did, msg, stamp);
     const responseBytes = await this.udp.request(
       this.session.address,
       this.session.port,
       packet,
-      2000
+      this.clockOffset === undefined ? 2000 : 800
     );
     return decryptLanPacket(token, responseBytes);
   }

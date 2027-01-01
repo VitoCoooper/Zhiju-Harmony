@@ -35,7 +35,7 @@ import { XiaomiHomeRepository } from '../repositories/XiaomiHomeRepository';
 import { XiaomiSpecRepository } from '../repositories/XiaomiSpecRepository';
 import { MijiaApiClient, MijiaAuthData, MijiaConsumableItem, MijiaMessageItem } from '../cloud/MijiaApiClient';
 import { TankTimerKind, TankPlanList, TankPlan, listTankPlans, changeTankPlan } from '../cloud/TankTimer';
-import { SecureMijiaAuthStorage } from '../storage/SecureMijiaAuthStorage';
+import { sameMijiaSession, SecureMijiaAuthStorage } from '../storage/SecureMijiaAuthStorage';
 import { MijiaDeviceTransport } from '../controllers/MijiaDeviceTransport';
 import { MijiaSpecClient } from '../miot/MijiaSpecClient';
 import { LanDeviceTransport } from '../lan/LanDeviceTransport';
@@ -52,8 +52,31 @@ export async function verifySessionExpired(client: MijiaApiClient): Promise<bool
 }
 
 export class XiaomiDataService {
+  private static widgetClient: XiaomiDataService | null = null;
+
+  // 桌面进程可跨越主应用的退出和换号，按安全存储中的会话隔离客户端和设备缓存。
+  static async forWidget(): Promise<XiaomiDataService | null> {
+    const auth = await SecureMijiaAuthStorage.load();
+    const cached = XiaomiDataService.widgetClient;
+    if (cached && sameMijiaSession(cached.mijiaAuth, auth)) return cached;
+    cached?.homeRepository?.close();
+    XiaomiDataService.widgetClient = null;
+    if (!auth?.userId || !auth.serviceToken) return null;
+    const client = new XiaomiDataService();
+    client.mijiaAuth = auth;
+    client.mijiaClient = new MijiaApiClient(auth);
+    XiaomiDataService.widgetClient = client;
+    return client;
+  }
+
+  async widgetSessionCurrent(): Promise<boolean> {
+    return this.mijiaAuth !== null && this === XiaomiDataService.widgetClient &&
+      await SecureMijiaAuthStorage.isCurrent(this.mijiaAuth);
+  }
+
   private mijiaAuth: MijiaAuthData | null = null;
   private mijiaClient: MijiaApiClient | null = null;
+  private homeRepository?: XiaomiHomeRepository;
   private readonly specParser: MIoTSpecParser = new MIoTSpecParser();
   private readonly mijiaSpecClient: MijiaSpecClient = new MijiaSpecClient();
   private readonly eventBus: DeviceEventBus = new DeviceEventBus();
@@ -68,6 +91,7 @@ export class XiaomiDataService {
     if (stored === null) {
       throw new XiaomiAuthError(XiaomiErrorCode.AUTH_TOKEN_EXPIRED, 'not authenticated');
     }
+    if (this.mijiaClient !== null) return;
     this.mijiaAuth = stored;
     this.mijiaClient = new MijiaApiClient(stored);
   }
@@ -82,6 +106,8 @@ export class XiaomiDataService {
 
   async setMijiaAuth(auth: MijiaAuthData): Promise<void> {
     await SecureMijiaAuthStorage.save(auth);
+    this.homeRepository?.close();
+    this.homeRepository = undefined;
     this.mijiaAuth = auth;
     this.mijiaClient = new MijiaApiClient(auth);
   }
@@ -212,10 +238,16 @@ export class XiaomiDataService {
     forceRefresh: boolean = false
   ): Promise<XiaomiHomeSnapshot> {
     await this.ensureReady();
-    const repository = new XiaomiHomeRepository(this.mijiaClient!, new JsonCache(context));
-    const snapshot = await repository.loadSnapshot(forceRefresh);
+    if (!this.homeRepository) {
+      this.homeRepository = new XiaomiHomeRepository(this.mijiaClient!, new JsonCache(context));
+    }
+    const snapshot = await this.homeRepository.loadSnapshot(forceRefresh);
     WidgetSyncService.refreshAllWidgets(context);
     return snapshot;
+  }
+
+  recentDevice(did: string): XiaomiDevice | undefined {
+    return this.homeRepository?.recentDevice(did);
   }
 
   async getDeviceController(device?: XiaomiDevice): Promise<DeviceController> {
@@ -306,6 +338,8 @@ export class XiaomiDataService {
   }
 
   async clearSession(): Promise<void> {
+    this.homeRepository?.close();
+    this.homeRepository = undefined;
     this.mijiaAuth = null;
     this.mijiaClient = null;
     const transports = Array.from(this.lanTransports.values());

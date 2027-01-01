@@ -58,9 +58,7 @@ export async function aesCbcEncrypt(
     iv: { data: iv }
   };
   await cipher.init(cryptoFramework.CryptoMode.ENCRYPT_MODE, symKey, params);
-  const first = await cipher.update({ data: padded });
-  const final = await cipher.doFinal(null);
-  return concatBytes(first.data, final.data);
+  return (await cipher.doFinal({ data: padded })).data;
 }
 
 export async function aesCbcDecrypt(
@@ -76,9 +74,7 @@ export async function aesCbcDecrypt(
     iv: { data: iv }
   };
   await cipher.init(cryptoFramework.CryptoMode.DECRYPT_MODE, symKey, params);
-  const first = await cipher.update({ data: cipherText });
-  const final = await cipher.doFinal(null);
-  return pkcs7Unpad(concatBytes(first.data, final.data));
+  return pkcs7Unpad((await cipher.doFinal({ data: cipherText })).data);
 }
 
 interface LanKeyIv {
@@ -153,13 +149,6 @@ function pkcs7Unpad(data: Uint8Array): Uint8Array {
     return data;
   }
   return data.slice(0, data.length - padLength);
-}
-
-function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
-  const result = new Uint8Array(a.length + b.length);
-  result.set(a, 0);
-  result.set(b, a.length);
-  return result;
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {

@@ -13,17 +13,16 @@ import { common } from '@kit.AbilityKit';
 import { resolveAppFontFamily } from '../utils/CustomFonts';
 import { HwColor, HwRadius, HwSpace, MijiaOverviewCard, MijiaOverviewCardText, MijiaOverviewCardValue, MijiaSheetBackground } from '../utils/DesignTokens';
 import {
-  cardBlurStyle,
-  cardGlassBorderColor,
-  cardGlassBorderWidth,
-  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
-  surfaceCardBackground
+  SurfaceCardModifier
 } from '../utils/SystemMaterial';
 import { IconCircleButton } from '../components/IconCircleButton';
 import { AppBackground } from '../components/AppBackground';
+import { cacheNotice } from '../models/CacheState';
 import { xiaomiDataService } from '../services/XiaomiDataService';
+import { RoomStore } from '../storage/RoomStore';
+import { deviceRoomName, resolvedRooms } from '../utils/RoomSummary';
 import { XiaomiDevice, XiaomiHome, LocalScene, LocalSceneAction, ALL_HOMES_ID } from '../models/XiaomiHomeModels';
 import { LocalSceneStore } from '../storage/LocalSceneStore';
 import { DeviceController } from '../controllers/DeviceController';
@@ -62,9 +61,8 @@ struct SceneCreatePage {
   private timerDayLabels: string[] = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
   @State devices: XiaomiDevice[] = [];
+  @State cacheMessage: string = '';
   @State devicesLoading: boolean = false;
-  private roomNames: Map<string, string> = new Map();
-  private roomNamesByDid: Map<string, string> = new Map();
   @State showDeviceSheet: boolean = false;
 
   @State pickerDevice: XiaomiDevice | undefined = undefined;
@@ -94,25 +92,18 @@ struct SceneCreatePage {
     this.devicesLoading = true;
     try {
       let map: Record<string, XiaomiDevice>;
-      // 云端房间表：roomId → 房间名 + did → 房间名（设备列表接口不带可靠房间信息）
+      let homes: XiaomiHome[] = [];
       try {
         const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
         const snapshot = await xiaomiDataService.getHomeSnapshot(context, false);
+        this.cacheMessage = cacheNotice(snapshot.state);
         map = JSON.parse(snapshot.devicesJson) as Record<string, XiaomiDevice>;
-        const homes = JSON.parse(snapshot.homesJson) as XiaomiHome[];
-        for (let h = 0; h < homes.length; h++) {
-          const rooms = homes[h].roomList;
-          for (let r = 0; r < rooms.length; r++) {
-            this.roomNames.set(rooms[r].roomId, rooms[r].name);
-            const dids = rooms[r].dids;
-            for (let d = 0; d < dids.length; d++) {
-              this.roomNamesByDid.set(dids[d], rooms[r].name);
-            }
-          }
-        }
+        homes = JSON.parse(snapshot.homesJson) as XiaomiHome[];
       } catch (err) {
+        this.cacheMessage = '';
         map = await xiaomiDataService.getDevices();
       }
+      const rooms = resolvedRooms(homes, RoomStore.loadRooms(), Object.values(map));
       const keys = Object.keys(map);
       const list: XiaomiDevice[] = [];
       for (let i = 0; i < keys.length; i++) {
@@ -125,6 +116,7 @@ struct SceneCreatePage {
           device.homeId !== this.selectedHomeId) {
           continue;
         }
+        device.roomName = deviceRoomName(device, rooms);
         list.push(device);
       }
       list.sort((a: XiaomiDevice, b: XiaomiDevice) => {
@@ -399,14 +391,7 @@ struct SceneCreatePage {
   /** 设备位置：家庭 · 房间（房间名优先按 did 从云端房间归属反查） */
   private deviceLocationText(device: XiaomiDevice): string {
     const home = device.homeName.trim();
-    const byDid = this.roomNamesByDid.get(device.did);
-    const byRoomId = this.roomNames.get(device.roomId);
-    let room = device.roomName.trim();
-    if (byDid !== undefined && byDid.trim().length > 0) {
-      room = byDid.trim();
-    } else if (byRoomId !== undefined && byRoomId.trim().length > 0) {
-      room = byRoomId.trim();
-    }
+    const room = device.roomName.trim();
     if (home.length > 0 && room.length > 0) {
       return `${home} · ${room}`;
     }
@@ -422,6 +407,9 @@ struct SceneCreatePage {
   @Builder
   deviceListContent() {
     Column({ space: 0 }) {
+      if (this.cacheMessage) {
+        Text(this.cacheMessage).fontSize(14).fontColor(HwColor.accentText)
+      }
       if (this.devicesLoading) {
         Text('加载中…')
           .fontFamily(this.appFontFamily('加载中…'))
@@ -476,13 +464,7 @@ struct SceneCreatePage {
               .width('100%')
               .padding(HwSpace.md)
               .borderRadius(HwRadius.control)
-              .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+              .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
               .clip(true)
               .onClick(() => {
                 this.pickDevice(device);
@@ -663,13 +645,7 @@ struct SceneCreatePage {
     .width('100%')
     .padding(HwSpace.md)
     .borderRadius(HwRadius.control)
-    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
     .clip(true)
   }
 
@@ -715,13 +691,7 @@ struct SceneCreatePage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .clip(true)
 
             Row({ space: 12 }) {
@@ -739,13 +709,7 @@ struct SceneCreatePage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .clip(true)
             .onClick(() => {
               this.showDeviceSheet = true;
@@ -833,13 +797,7 @@ struct SceneCreatePage {
             .width('100%')
             .padding(HwSpace.lg)
             .borderRadius(HwRadius.card)
-            .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+            .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
             .clip(true)
 
             if (this.actions.length > 0) {

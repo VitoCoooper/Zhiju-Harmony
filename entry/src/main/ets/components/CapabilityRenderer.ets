@@ -1622,6 +1622,13 @@ export interface PropertyControlDescriptor {
   isCommon: boolean;
 }
 
+export function filterControls(controls: PropertyControlDescriptor[], keyword: string,
+  title: string = ''): PropertyControlDescriptor[] {
+  const query = keyword.trim().toLowerCase();
+  if (!query || title.toLowerCase().includes(query)) return controls;
+  return controls.filter(control => control.label.toLowerCase().includes(query));
+}
+
 export interface ActionControlDescriptor {
   siid: number;
   aiid: number;

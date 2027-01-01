@@ -58,6 +58,10 @@ export function homeCards(device: XiaomiDevice, channels?: SwitchChannel[]): Hom
   });
 }
 
+export function confirmedOn(card: HomeCard, states: Record<string, boolean>, confirmed: Set<string>): boolean {
+  return card.device.online && confirmed.has(card.key) && states[card.key] === true;
+}
+
 export function switchTarget(card: HomeCard, primary?: AlertPropertyInfo): DevicePropertyParam | undefined {
   if (!card.channel && card.key !== card.device.did) return undefined;
   const power = card.channel ?? primary;

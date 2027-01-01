@@ -280,6 +280,28 @@ export class SafeSystemMaterialModifier implements AttributeModifier<CommonAttri
   }
 }
 
+// 背景、模糊和边框在旧系统也要应用，原生材质继续由父类按版本处理。
+export class SurfaceCardModifier extends SafeSystemMaterialModifier {
+  private glass: boolean;
+  private dark: boolean;
+
+  constructor(glass: boolean, light: boolean, dark: boolean, interactive: boolean = false) {
+    super(buildCardSystemMaterial(glass, light, dark, false, interactive));
+    this.glass = glass;
+    this.dark = dark;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    instance.backgroundColor(surfaceCardBackground(this.glass, this.dark))
+      .backgroundBlurStyle(cardBlurStyle(this.glass, this.dark))
+      .border({
+        width: cardGlassBorderWidth(this.glass),
+        color: cardGlassBorderColor(this.glass, this.dark)
+      });
+    super.applyNormalAttribute(instance);
+  }
+}
+
 export function cardMaterialModifier(
   glassEnabled: boolean,
   immersiveLightEnabled: boolean,
@@ -319,7 +341,7 @@ export function headerBarBackground(isDark: boolean, hasCustomBg: boolean): Reso
   if (hasCustomBg) {
     return Color.Transparent;
   }
-  return isDark ? '#CC11161C' : '#CCF5F7FA';
+  return isDark ? HwColor.backgroundDark : HwColor.background;
 }
 
 export function headerBarBlurStyle(_isDark: boolean): BlurStyle {

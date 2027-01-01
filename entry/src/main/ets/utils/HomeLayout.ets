@@ -6,6 +6,15 @@ export function validLayout(value: string): string {
   return value === 'rooms' || value === 'scenes' ? value : 'classic';
 }
 
+export function useFloatingBar(style: string, layout: string): boolean {
+  if (style === 'floating' || style === 'fixed') return style === 'floating';
+  return layout === 'classic';
+}
+
+export function roomPhotoHeight(width: number, offset: number = 0): number {
+  return Math.max(0, Math.min(152, width * 0.45) - Math.max(0, offset));
+}
+
 export function layoutTitle(layout: string): string {
   return layout === 'rooms' ? '房间列表' : (layout === 'scenes' ? '场景大卡' : '经典网格');
 }

@@ -18,17 +18,16 @@ import { HdsNavDestination } from '@kit.UIDesignKit';
 import { common } from '@kit.AbilityKit';
 import { HwColor, HwRadius, HwSpace } from '../utils/DesignTokens';
 import {
-  cardBlurStyle,
-  cardGlassBorderColor,
-  cardGlassBorderWidth,
-  cardMaterialModifier,
   headerBarBackground,
   headerBarBlurStyle,
-  surfaceCardBackground
+  SurfaceCardModifier
 } from '../utils/SystemMaterial';
 import { AppBackground } from '../components/AppBackground';
 import { IconCircleButton } from '../components/IconCircleButton';
-import { XiaomiDevice, ALL_HOMES_ID } from '../models/XiaomiHomeModels';
+import { RoomStore } from '../storage/RoomStore';
+import { deviceRoomName, resolvedRooms } from '../utils/RoomSummary';
+import { XiaomiDevice, XiaomiHome, ALL_HOMES_ID } from '../models/XiaomiHomeModels';
+import { cacheNotice } from '../models/CacheState';
 import { xiaomiDataService } from '../services/XiaomiDataService';
 import { FeedbackLogService } from '../services/FeedbackLogService';
 import { Logger } from '../utils/Logger';
@@ -72,6 +71,9 @@ export struct DeviceManagePage {
   @StorageProp('navigationBarHeight') navigationBarHeight: number = 0;
   @StorageProp('isDarkMode') isDarkMode: boolean = false;
   private scroller: Scroller = new Scroller();
+  @StorageProp('deviceRoomVersion') @Watch('onDeviceRoomsChanged') deviceRoomVersion: number = 0;
+  @StorageProp('deviceNameVersion') @Watch('refreshNames') deviceNameVersion: number = 0;
+  @State nameOverrides: Record<string, string> = {};
   @State devices: XiaomiDevice[] = [];
   @State hiddenDevices: XiaomiDevice[] = [];
   @State showHiddenSection: boolean = false;
@@ -80,6 +82,7 @@ export struct DeviceManagePage {
   @State filterMode: 'all' | 'online' | 'offline' = 'all';
   @State searchKeyword: string = '';
   @State loading: boolean = true;
+  @State cacheMessage: string = '';
   @State errorMessage: string = '';
   @State refreshing: boolean = false;
 
@@ -89,6 +92,11 @@ export struct DeviceManagePage {
 
   aboutToAppear(): void {
     FeedbackLogService.setCurrentPage('设备管理页');
+    this.refreshNames();
+    this.loadDevices();
+  }
+
+  private onDeviceRoomsChanged(): void {
     this.loadDevices();
   }
 
@@ -98,12 +106,11 @@ export struct DeviceManagePage {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
       const snapshot = await xiaomiDataService.getHomeSnapshot(context, forceRefresh);
+      this.cacheMessage = cacheNotice(snapshot.state);
       const deviceMap = JSON.parse(snapshot.devicesJson) as Record<string, XiaomiDevice>;
-      const allDevices: XiaomiDevice[] = [];
-      const dids = Object.keys(deviceMap);
-      for (let i = 0; i < dids.length; i++) {
-        allDevices.push(deviceMap[dids[i]]);
-      }
+      const allDevices = Object.values(deviceMap);
+      const rooms = resolvedRooms(JSON.parse(snapshot.homesJson) as XiaomiHome[], RoomStore.loadRooms(), allDevices);
+      for (const device of allDevices) device.roomName = deviceRoomName(device, rooms);
       let visibleDevices: XiaomiDevice[] = [];
       if (this.selectedHomeId.length === 0) {
         visibleDevices = [];
@@ -156,12 +163,17 @@ export struct DeviceManagePage {
     return count;
   }
 
+  private refreshNames(): void {
+    this.nameOverrides = DeviceOverrideStore.loadNameOverrides();
+  }
+
   private displayNameOf(device: XiaomiDevice): string {
-    return DeviceOverrideStore.getDisplayName(device.did, device.name);
+    return this.nameOverrides[device.did] || device.name;
   }
 
   private filteredDevices(): XiaomiDevice[] {
     const keyword = this.searchKeyword.trim().toLowerCase();
+    if (!keyword && this.filterMode === 'all') return this.devices;
     return this.devices.filter((device: XiaomiDevice): boolean => {
       if (this.filterMode === 'online' && !device.online) {
         return false;
@@ -335,8 +347,8 @@ export struct DeviceManagePage {
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
               .fontColor(device.online
-                ? (this.isDarkMode ? '#34D399' : '#059669')
-                : (this.isDarkMode ? '#FBBF24' : '#D97706'))
+                ? (this.isDarkMode ? '#34D399' : '#047454')
+                : (this.isDarkMode ? '#FBBF24' : '#975009'))
           }
           .padding({ left: 7, right: 8, top: 2, bottom: 2 })
           .borderRadius(10)
@@ -358,16 +370,16 @@ export struct DeviceManagePage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      // 克制的图标移除按钮，取代满屏刺眼的红色大块「删除」按钮
       Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph($r('sys.symbol.trash'))
+        SymbolGlyph($r('sys.symbol.eye_slash'))
           .fontSize(16)
-          .fontColor([this.isDarkMode ? '#FCA5A5' : '#DC2626'])
+          .fontColor([HwColor.textSecondary])
       }
       .width(34)
       .height(34)
+      .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
       .borderRadius(17)
-      .backgroundColor(this.isDarkMode ? '#24EF4444' : '#14EF4444')
+      .backgroundColor(this.isDarkMode ? '#1AFFFFFF' : '#0F000000')
       .accessibilityText('隐藏设备 ' + this.displayNameOf(device))
       .onClick(() => {
         Haptic.soft();
@@ -377,13 +389,7 @@ export struct DeviceManagePage {
     .width('100%')
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .borderRadius(HwRadius.card)
-    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, true))
+    .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, true))
     .clip(true)
     .onClick(() => {
       Haptic.soft();
@@ -516,7 +522,7 @@ export struct DeviceManagePage {
       Text('恢复')
         .fontSize(12)
         .fontWeight(FontWeight.Medium)
-        .fontColor(HwColor.primary)
+        .fontColor(HwColor.accentText)
         .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .borderRadius(14)
         .backgroundColor(this.isDarkMode ? '#280A59F7' : '#180A59F7')
@@ -548,7 +554,7 @@ export struct DeviceManagePage {
           Text('全部恢复')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(HwColor.primary)
+            .fontColor(HwColor.accentText)
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .borderRadius(12)
             .backgroundColor(this.isDarkMode ? '#240A59F7' : '#140A59F7')
@@ -580,13 +586,7 @@ export struct DeviceManagePage {
     .width('100%')
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .borderRadius(HwRadius.card)
-    .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-    .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-    .border({
-      width: cardGlassBorderWidth(this.glassCardEnabled),
-      color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-    })
-    .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+    .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
     .clip(true)
     .margin({ top: 4 })
   }
@@ -617,22 +617,19 @@ export struct DeviceManagePage {
                   .fontColor(HwColor.danger)
                   .padding({ top: 24, bottom: 24 })
               } else {
+                if (this.cacheMessage) {
+                  Text(this.cacheMessage).fontSize(14).fontColor(HwColor.accentText)
+                }
                 // 可点击筛选的三栏统计胶囊卡
                 Row({ space: 6 }) {
-                  this.metricSegment('all', '全部', `${this.devices.length}`, HwColor.primary)
-                  this.metricSegment('online', '在线', `${this.onlineCount()}`, this.isDarkMode ? '#34D399' : '#059669')
-                  this.metricSegment('offline', '离线', `${this.devices.length - this.onlineCount()}`, this.isDarkMode ? '#FBBF24' : '#D97706')
+                  this.metricSegment('all', '全部', `${this.devices.length}`, HwColor.accentText)
+                  this.metricSegment('online', '在线', `${this.onlineCount()}`, this.isDarkMode ? '#34D399' : '#047454')
+                  this.metricSegment('offline', '离线', `${this.devices.length - this.onlineCount()}`, this.isDarkMode ? '#FBBF24' : '#975009')
                 }
                 .width('100%')
                 .padding(5)
                 .borderRadius(HwRadius.card)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-                .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-                .border({
-                  width: cardGlassBorderWidth(this.glassCardEnabled),
-                  color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-                })
-                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .clip(true)
 
                 // 玻璃搜索栏
@@ -642,7 +639,7 @@ export struct DeviceManagePage {
                     .fontColor([HwColor.textSecondary])
                   TextInput({ text: this.searchKeyword, placeholder: '搜索设备名称、房间或型号' })
                     .layoutWeight(1)
-                    .height(40)
+                    .constraintSize({ minHeight: 40 })
                     .padding(0)
                     .fontSize(14)
                     .backgroundColor(Color.Transparent)
@@ -662,16 +659,10 @@ export struct DeviceManagePage {
                   }
                 }
                 .width('100%')
-                .height(44)
+                .constraintSize({ minHeight: 44 })
                 .padding({ left: 14, right: 14 })
                 .borderRadius(16)
-                .backgroundColor(surfaceCardBackground(this.glassCardEnabled, this.isDarkMode))
-                .backgroundBlurStyle(cardBlurStyle(this.glassCardEnabled, this.isDarkMode))
-                .border({
-                  width: cardGlassBorderWidth(this.glassCardEnabled),
-                  color: cardGlassBorderColor(this.glassCardEnabled, this.isDarkMode)
-                })
-                .attributeModifier(cardMaterialModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode, false, false))
+                .attributeModifier(new SurfaceCardModifier(this.glassCardEnabled, this.immersiveLightEnabled, this.isDarkMode))
                 .alignItems(VerticalAlign.Center)
 
                 if (this.filteredDevices().length === 0) {
@@ -705,6 +696,7 @@ export struct DeviceManagePage {
               Blank().height(this.navigationBarHeight + 28)
             }
             .width('100%')
+            .constraintSize({ maxWidth: 1080 })
             .padding({ left: HwSpace.lg, right: HwSpace.lg, top: 8 })
           }
           .width('100%')

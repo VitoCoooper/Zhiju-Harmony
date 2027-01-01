@@ -21,6 +21,7 @@ import {
 export struct HomeDeviceCard {
   @Prop appearance: string = 'classic';
   @Prop router: boolean = false;
+  @Prop isLight: boolean = false;
   @Prop routerReading: RouterStatus | undefined = undefined;
   @Prop displayName: string = '';
   @Prop locationText: string = '未分配房间';
@@ -52,11 +53,23 @@ export struct HomeDeviceCard {
   @Builder
   deviceIconBlock() {
     Stack({ alignContent: Alignment.Center }) {
+      if (this.isLight) {
+        Column()
+          .width(58).height(58)
+          .radialGradient({
+            center: ['50%', '53%'], radius: 29,
+            colors: [['#50FFF3D9', 0], ['#00FFF3D9', 1]]
+          })
+          .opacity(this.online && this.isPowerKnown && this.isPowerOn ? 1 : 0)
+          .animation({ duration: 240, curve: Curve.EaseOut })
+          .accessibilityLevel('no')
+      }
       if (this.iconUrl.length > 0 && !this.iconLoadFailed) {
         Image(this.iconUrl)
           .width(50)
           .height(50)
           .objectFit(ImageFit.Contain)
+          .autoResize(false).interpolation(ImageInterpolation.High)
           .opacity(this.online ? 1 : 0.45)
           .accessibilityLevel('no')
           .onError(() => {
@@ -192,12 +205,13 @@ export struct HomeDeviceCard {
               Row().width(6).height(6).borderRadius(3)
                 .backgroundColor(!this.online ? '#FBBF24' : (this.isPowerOn ? '#21DABC' : '#92A1B2'))
               Text(this.statusText).fontSize(13).fontColor(this.textSecondaryColor)
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
             }
           } else {
             Text() {
               if (this.showStatus) {
                 Span(this.statusText + ' · ')
-                  .fontColor(this.online && this.isPowerOn ? HwColor.primary : this.textSecondaryColor)
+                  .fontColor(this.online && this.isPowerOn ? HwColor.accentText : this.textSecondaryColor)
               }
               Span((this.routerReading && routerSpeeds(this.routerReading)) || this.locationText)
             }.fontSize(13).fontColor(this.textSecondaryColor).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -266,7 +280,7 @@ export struct HomeDeviceCard {
             .fontWeight(FontWeight.Medium)
             .fontSize(15)
             .fontColor(this.online ? this.textPrimaryColor : this.textSecondaryColor)
-            .maxLines(1)
+            .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Row({ space: 5 }) {
             if (this.showStatus) {
@@ -280,8 +294,8 @@ export struct HomeDeviceCard {
                 .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(!this.online
-                  ? (this.isDarkMode ? '#FBBF24' : '#D97706')
-                  : (this.isPowerOn ? (this.isDarkMode ? '#34D399' : '#059669') : this.textSecondaryColor))
+                  ? (this.isDarkMode ? '#FBBF24' : '#975009')
+                  : (this.isPowerOn ? (this.isDarkMode ? '#34D399' : '#047454') : this.textSecondaryColor))
               Circle().width(3).height(3).fill(this.textSecondaryColor).opacity(0.6)
             }
             Text((this.routerReading && routerSpeeds(this.routerReading)) || this.locationText || '未分配房间')
